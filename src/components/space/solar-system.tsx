@@ -1,11 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Canvas, useFrame, type ThreeEvent } from "@react-three/fiber";
-import { OrbitControls, Stars } from "@react-three/drei";
+import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
+import { NOISE_3D } from "./glsl";
 import { stackOrbits, type StackBand } from "@/lib/data";
 import { techColor, techGlyph } from "../tech-icon";
+import { flight } from "@/lib/flight";
+
+/** the system's own parts only work while the camera is in the system */
+const inSystem = () => flight.chapter === "system" && systemLook.k > 0.01;
 
 /* ── the hero solar system ──────────────────────────────────────────────────
    Fourteen technologies across eleven orbit lines, each tinted its own
@@ -15,8 +19,9 @@ import { techColor, techGlyph } from "../tech-icon";
    all runs off a single clock in useFrame; there is no per-body state, so the whole stack costs one
    render.
 
-   This file is only ever reached through a dynamic() import with ssr:false;
-   WebGL has no meaning on the server and drei's Stars will throw there. */
+   The system is one part of the home page's single 3D scene (see universe),
+   which owns the canvas and the camera. This file is only ever reached
+   through that scene's dynamic() import with ssr:false. */
 
 /* ── what a radius means ───────────────────────────────────────────────────
    Distance from the star is a layer of the stack, and it reads the same way
@@ -50,7 +55,7 @@ const BODY_SIZE = 0.36;
 
 /** Where the camera sits. Its distance from the star is also what converts a
  *  body's world size into the fixed on-screen size its sprite is drawn at. */
-const CAMERA_POSITION: [number, number, number] = [0, 20.8, 22.7];
+export const CAMERA_POSITION: [number, number, number] = [0, 20.8, 22.7];
 const CAMERA_DISTANCE = Math.hypot(...CAMERA_POSITION);
 
 type Body = {
@@ -117,44 +122,72 @@ const SURFACE_FRAG = /* glsl */ `
   uniform vec3  uHot;
   uniform vec3  uCool;
   uniform float uTime;
+  /** 0 seen from afar (the hero), 1 once the disc fills much of the screen */
+  uniform float uNear;
   varying vec3  vNormal;
   varying vec3  vView;
   varying vec3  vLocal;
 
-  float hash(vec3 p) {
-    return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453123);
-  }
-  float vnoise(vec3 p) {
-    vec3 i = floor(p);
-    vec3 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(mix(hash(i + vec3(0,0,0)), hash(i + vec3(1,0,0)), f.x),
-          mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
-      mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x),
-          mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
-  }
+  ${NOISE_3D}
   float fbm(vec3 p) {
     float s = 0.0;
     float a = 0.5;
     for (int i = 0; i < 5; i++) {
-      s += a * vnoise(p);
+      s += a * vnoise3(p);
       p *= 2.02;
       a *= 0.5;
     }
     return s;
   }
 
+  /* cells: the distance to the nearest and second-nearest of a scatter of
+     points. Granules are the cells, the dark lanes between them are where
+     the two distances meet. */
+  vec2 worley(vec3 x) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    float d1 = 9.0;
+    float d2 = 9.0;
+    for (int a = -1; a <= 1; a++)
+    for (int b = -1; b <= 1; b++)
+    for (int c = -1; c <= 1; c++) {
+      vec3 g = vec3(float(a), float(b), float(c));
+      vec3 o = vec3(hash3(i + g), hash3(i + g + 19.1), hash3(i + g + 41.3));
+      float d = length(g + o - f);
+      if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
+    }
+    return vec2(d1, d2);
+  }
+
   void main() {
     vec3 p = normalize(vLocal);
-    float n = fbm(p * 3.2 + vec3(0.0, uTime * 0.06, 0.0));
-    n = mix(n, fbm(p * 7.5 - vec3(uTime * 0.11, 0.0, uTime * 0.04)), 0.45);
+    float mu = abs(dot(normalize(vView), normalize(vNormal)));
 
-    // limb darkening — the edge of a star is cooler than its centre
-    float limb = pow(abs(dot(normalize(vView), normalize(vNormal))), 0.55);
-
-    vec3 col = mix(uCool, uHot, smoothstep(0.22, 0.88, n));
-    col *= 0.78 + 0.42 * limb;
+    // the large slow churn under everything
+    float n = fbm(p * 3.2 + vec3(0.0, uTime * 0.04, 0.0));
+    // granulation: bright cells of rising gas split by dark lanes, warped so
+    // they are not perfect polygons, drifting so the surface boils
+    vec3 gp = p * 46.0 + (vec3(fbm(p * 6.0 + uTime * 0.05), fbm(p * 6.0 + 7.3), 0.0) - 0.5) * 2.4;
+    vec2 w = worley(gp + vec3(uTime * 0.12, 0.0, uTime * 0.07));
+    float cell = smoothstep(0.0, 0.4, w.y - w.x);
+    // a granule only shows once it is a few pixels across: smaller, it would
+    // only shimmer, so it fades into the even glow it averages to
+    float px = length(fwidth(gp));
+    float seen = 1.0 - smoothstep(0.18, 0.45, px);
+    float heat = smoothstep(0.22, 0.88, n);
+    vec3 col = mix(uCool, uHot, heat);
+    // the cells burn white, the lanes between them sink to the star's own
+    // deeper colour rather than to grey, so it reads as plasma, not ice
+    // close up the cells soften further, so it reads as glowing gas
+    col = mix(col, uCool * uCool * 0.95, (1.0 - cell) * mix(0.22, 0.1, uNear) * seen);
+    col *= 1.0 + (1.0 - w.x) * 0.08 * seen;
+    // faculae: brighter patches that show up toward the limb
+    col *= 1.0 + smoothstep(0.62, 0.8, n) * (1.0 - mu) * 0.3;
+    // limb darkening: the edge is cooler and dimmer, as a real star's is
+    col *= 0.7 + 0.42 * pow(mu, 0.55);
+    // the centre of the disc burns through into the glare; close up, more
+    // of the face does
+    col = mix(col, uHot, pow(mu, mix(6.0, 2.2, uNear)) * mix(0.3, 0.55, uNear));
 
     gl_FragColor = vec4(col, 1.0);
   }
@@ -218,10 +251,35 @@ function glowTexture(color: string) {
   return tex;
 }
 
+/* The glow that hugs the star's edge, for when it is seen close. The sprite
+   is 5.4 across against a disc of 3 (radius 1.5 → 0.278 of the sprite), so
+   the light is strongest right at the limb and gone a radius further out. */
+function coronaTexture(color: string) {
+  const c = new THREE.Color(color).lerp(new THREE.Color("#ffffff"), 0.35);
+  const rgb = `${(c.r * 255) | 0}, ${(c.g * 255) | 0}, ${(c.b * 255) | 0}`;
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+  g.addColorStop(0.0, `rgba(${rgb},0.65)`);
+  g.addColorStop(0.5, `rgba(${rgb},0.65)`);
+  g.addColorStop(0.56, `rgba(${rgb},0.46)`);
+  g.addColorStop(0.68, `rgba(${rgb},0.2)`);
+  g.addColorStop(0.84, `rgba(${rgb},0.06)`);
+  g.addColorStop(1, `rgba(${rgb},0)`);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /** How long a flare takes to fall back to nothing, in seconds. */
 const FLARE_DECAY = 1.4;
 
-function Sun({ color }: { color: string }) {
+export function Sun({ color, live = inSystem }: { color: string; live?: () => boolean }) {
   const core = useRef<THREE.Mesh>(null);
   const halo = useRef<THREE.Sprite>(null);
   const lamp = useRef<THREE.PointLight>(null);
@@ -235,7 +293,11 @@ function Sun({ color }: { color: string }) {
       flare.current = 1;
     };
     window.addEventListener("shell-command", onCommand);
-    return () => window.removeEventListener("shell-command", onCommand);
+    window.addEventListener("sun-flare", onCommand);
+    return () => {
+      window.removeEventListener("shell-command", onCommand);
+      window.removeEventListener("sun-flare", onCommand);
+    };
   }, []);
   const glow = useMemo(() => glowTexture(color), [color]);
   useEffect(() => () => glow?.dispose(), [glow]);
@@ -253,13 +315,37 @@ function Sun({ color }: { color: string }) {
       uHot: { value: hotOf(color) },
       uCool: { value: coolOf(color) },
       uTime: { value: 0 },
+      uNear: { value: 0 },
     }),
     [color],
   );
+  const corona = useMemo(() => coronaTexture(color), [color]);
+  useEffect(() => () => corona?.dispose(), [corona]);
+  const coronaRef = useRef<THREE.Sprite>(null);
+  const at = useMemo(() => new THREE.Vector3(), []);
   useFrame((state, delta) => {
+    if (!live()) return;
     const t = state.clock.elapsedTime;
     if (surfaceMat.current) surfaceMat.current.uniforms.uTime.value = t;
     if (core.current) core.current.rotation.y = t * 0.05;
+
+    /* How big the disc is on screen. From the hero it is a small bright
+       ball, and its own halo is glow enough; when the flight passes close the
+       disc fills the screen, the halo is hidden behind it, and without a glow
+       hugging its edge it reads as a pale solid ball rather than a star. */
+    if (core.current) {
+      core.current.getWorldPosition(at);
+      const cam = state.camera as THREE.PerspectiveCamera;
+      const d = at.distanceTo(cam.position);
+      const fov = ((cam.fov ?? 50) * Math.PI) / 180;
+      const px = ((1.5 * 0.9) / (Math.max(d, 0.01) * Math.tan(fov / 2))) * (state.size.height / 2);
+      const near = THREE.MathUtils.smoothstep(px, 140, 360);
+      if (surfaceMat.current) surfaceMat.current.uniforms.uNear.value = near;
+      if (coronaRef.current) {
+        (coronaRef.current.material as THREE.SpriteMaterial).opacity = near * 0.9;
+        coronaRef.current.visible = near > 0.01;
+      }
+    }
 
     /* Decays on wall-clock delta rather than frame count, so a flare lasts
        the same second and a half on a 60Hz screen and a 144Hz one. Eased
@@ -294,6 +380,19 @@ function Sun({ color }: { color: string }) {
           </sprite>
         )}
 
+        {corona && (
+          <sprite ref={coronaRef} scale={[5.4, 5.4, 1]} visible={false} raycast={() => null}>
+            <spriteMaterial
+              map={corona}
+              transparent
+              opacity={0}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </sprite>
+        )}
+
         <mesh ref={core}>
           <sphereGeometry args={[1.5, 64, 64]} />
           <shaderMaterial
@@ -310,6 +409,11 @@ function Sun({ color }: { color: string }) {
     </group>
   );
 }
+
+/** How present the system's own marks are, 0–1. The universe lowers it as
+ *  the camera leaves the system behind: the marks are drawn at a fixed pixel
+ *  size, so far off they would otherwise hang at full size over the planets. */
+export const systemLook = { k: 1 };
 
 const FULL = new THREE.Color("#ffffff");
 const RECEDED = new THREE.Color("#5a6b7a");
@@ -489,6 +593,7 @@ function DustBelt({ color }: { color: string }) {
   );
 
   useFrame((state) => {
+    if (!inSystem()) return;
     const t = state.clock.elapsedTime;
     const mat = cloud.current?.material as THREE.ShaderMaterial | undefined;
     if (mat) mat.uniforms.uTime.value = t;
@@ -568,7 +673,7 @@ function easeOutBack(x: number) {
 function LaunchGroup({ children }: { children: React.ReactNode }) {
   const ref = useRef<THREE.Group>(null);
   useFrame(() => {
-    if (!ref.current) return;
+    if (!ref.current || !inSystem()) return;
     const k = launchK(0);
     const e = 1 - Math.pow(1 - k, 3);
     ref.current.scale.setScalar(Math.max(0.0001, e));
@@ -681,16 +786,12 @@ function useGlyphTexture(tech: string, color: string) {
 function Planet({
   body,
   order,
-  hovered,
-  onHover,
   accent,
 }: {
   accent: string;
   body: Body;
   /** launch order: later bodies leave the star a beat after earlier ones */
   order: number;
-  hovered: boolean;
-  onHover: (tech: string | null) => void;
 }) {
   const group = useRef<THREE.Group>(null);
   const mesh = useRef<THREE.Object3D>(null);
@@ -715,11 +816,23 @@ function Planet({
   // swell it on the near side and shrink it on the far side. Dividing by the
   // camera distance keeps it the size it used to be at the star's depth.
   // a touch larger now each mark sits on its own disc
-  const iconWorld = BODY_SIZE * 3.1;
+  //
+  // Without attenuation a sprite's size is a share of the screen's height,
+  // while the orbits are framed to its width: on a tall, narrow phone the
+  // icons came out large against their rings and piled into each other.
+  // Narrow screens scale them down with the aspect, to two-thirds at most.
+  const aspect = useThree((st) => st.size.width / Math.max(1, st.size.height));
+  const narrow = Math.min(1, Math.max(0.66, aspect * 1.4));
+  const iconWorld = BODY_SIZE * 3.1 * narrow;
   const spriteH = iconWorld / ICON_FRACTION / CAMERA_DISTANCE;
   const spriteW = spriteH * (CANVAS_W / CANVAS_H);
 
   useFrame((state) => {
+    if (!inSystem()) {
+      if (group.current) group.current.visible = false;
+      if (trailRef.current) trailRef.current.visible = false;
+      return;
+    }
     const t = state.clock.elapsedTime;
     // launch: radius grows out of the star with an overshoot, and the body
     // carries extra spin on the way so it spirals rather than slides out
@@ -728,8 +841,8 @@ function Planet({
     const radius = body.radius * easeOutBack(k);
     const a = body.phase + t * body.speed + (1 - out) * 3.4;
     if (!group.current) return;
-    group.current.visible = k > 0;
-    if (trailRef.current) trailRef.current.visible = k > 0.05;
+    if (trailRef.current) trailRef.current.visible = k > 0.05 && systemLook.k > 0.05;
+    group.current.visible = k > 0 && systemLook.k > 0.01;
 
     // Trail: the angles this body has just come from. Speed is negative, so
     // "behind" is the larger angle.
@@ -773,7 +886,7 @@ function Planet({
     const depth = clamp01((centre + body.radius - distance) / (2 * body.radius));
 
     if (material.current) {
-      material.current.opacity = hovered ? 1 : 0.5 + depth * 0.42;
+      material.current.opacity = (0.5 + depth * 0.42) * systemLook.k;
       // multiplying toward a cool grey rather than tinting: what recedes
       // should lose presence, not gain a colour
       material.current.color.lerpColors(RECEDED, FULL, 0.35 + depth * 0.65);
@@ -795,24 +908,10 @@ function Planet({
       raycast={() => null}
     />
     <group ref={group}>
-      {/* Hit proxy: the bodies are small and permanently in motion, so aiming
-          at the glyph itself is hard. Opacity 0 rather than visible={false},
-          which some raycaster paths skip entirely. */}
-      <mesh
-        onPointerOver={(e: ThreeEvent<PointerEvent>) => {
-          e.stopPropagation();
-          onHover(body.tech);
-        }}
-        onPointerOut={() => onHover(null)}
-      >
-        <sphereGeometry args={[BODY_SIZE * 2.8, 12, 12]} />
-        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-      </mesh>
-
       {/* The body itself: the technology's own mark, billboarded so it always
-          faces the camera. Hover scaling lives on this wrapper so the sprite
-          keeps its own intrinsic size. A tech with no glyph at all falls back
-          to a lit sphere. */}
+          faces the camera. A tech with no glyph at all falls back to a lit
+          sphere. (The scene sits behind the page and takes no pointer
+          events, so there is no hover.) */}
       <group ref={mesh}>
         {texture ? (
           <sprite scale={[spriteW, spriteH, 1]} raycast={() => null}>
@@ -833,18 +932,11 @@ function Planet({
               roughness={0.62}
               metalness={0.18}
               emissive={body.color}
-              emissiveIntensity={hovered ? 0.85 : 0.22}
+              emissiveIntensity={0.22}
             />
           </mesh>
         )}
       </group>
-
-      {hovered && (
-        <mesh rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[BODY_SIZE * 2.6, BODY_SIZE * 2.72, 64]} />
-          <meshBasicMaterial color="#ffffff" transparent opacity={0.75} side={THREE.DoubleSide} />
-        </mesh>
-      )}
 
     </group>
     </>
@@ -853,17 +945,7 @@ function Planet({
 
 /* ── scene ──────────────────────────────────────────────────────────────── */
 
-function Scene({
-  bodies,
-  accent,
-  onHover,
-  hovered,
-}: {
-  bodies: Body[];
-  accent: string;
-  onHover: (tech: string | null) => void;
-  hovered: string | null;
-}) {
+export function SystemScene({ bodies, accent }: { bodies: Body[]; accent: string }) {
   /* Shells are shared between technologies, so rings are drawn from the
      deduplicated set — one per shell — rather than one per body, which would
      stack a dozen coincident rings and blow out their opacity. */
@@ -900,13 +982,9 @@ function Scene({
           key={b.tech}
           body={b}
           order={i}
-          hovered={hovered === b.tech}
-          onHover={onHover}
           accent={accent}
         />
       ))}
-
-      <Stars radius={110} depth={55} count={1500} factor={3.6} saturation={0} fade speed={0.5} />
 
     </>
   );
@@ -916,7 +994,7 @@ function Scene({
    renders, and the first render is where the shaders compile, so the report
    waits one more browser frame for that render to land. A single tick is
    enough: a held scene (frameloop "demand") only ever draws that one. */
-function FirstFrame({ onReady }: { onReady?: () => void }) {
+export function FirstFrame({ onReady }: { onReady?: () => void }) {
   const told = useRef(false);
   useFrame(() => {
     if (told.current) return;
@@ -926,22 +1004,10 @@ function FirstFrame({ onReady }: { onReady?: () => void }) {
   return null;
 }
 
-/* ── canvas wrapper ─────────────────────────────────────────────────────── */
+/* ── launch control ─────────────────────────────────────────────────────── */
 
-export default function SolarSystem({
-  paused = false,
-  held = false,
-  launched = true,
-  onReady,
-}: {
-  paused?: boolean;
-  /** drawn once and then still: the scene is ready (shaders compiled), but
-   *  nothing draws while the intro film covers it */
-  held?: boolean;
-  launched?: boolean;
-  /** called once the scene has drawn its first frame */
-  onReady?: () => void;
-}) {
+/** Arms the launch for this mount and fires it once `launched` turns true. */
+export function useLaunch(launched: boolean) {
   // a fresh mount waits for its own launch
   useEffect(() => {
     launch.at = -1;
@@ -953,83 +1019,21 @@ export default function SolarSystem({
   useEffect(() => {
     if (launched && launch.at < 0) launch.at = performance.now();
   }, [launched]);
-  const [hovered, setHovered] = useState<string | null>(null);
-  /* Follow the site's accent rather than hard-coding the sun's colour. Read
-     once, on mount (this module never renders on the server): there is one
-     palette, and watching <html>'s class for a theme swap only ever caught
-     Lenis, which rewrites that class at the start and end of every scroll —
-     a forced style recalc each time for nothing. */
+}
+
+/** The system's bodies, built once per mount. */
+export function useBodies() {
+  return useMemo(() => buildBodies(), []);
+}
+
+export type { Body };
+
+/** Read once on mount: there is one palette (see the note in the universe). */
+export function useAccent() {
   const [accent] = useState(
     () => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#22d3ee",
   );
-  const bodies = useMemo(() => buildBodies(), []);
-
-  return (
-    <Canvas
-      /* Framed for the hero's right-hand column, which is near square rather
-         than letterboxed. Distance sets how much of that column the system
-         fills; elevation sets how far the orbital plane opens up instead of
-         collapsing toward a line. The two move independently: the length of
-         this vector sets how much of the column the system fills, and its
-         angle sets how open the ellipses are, at 42.5°.
-
-         The field of view is the third control and the one that fixes the
-         lopsidedness: at 48° the near half of the plane was projecting much
-         larger than the far half, so every ellipse hung below the star with
-         its top edge crushed toward it. Narrowing to 34° flattens that
-         near/far difference — the standard long-lens trick — and the camera
-         moves out to keep the visible height identical, so the system fills
-         the same space while sitting evenly around the star.
-
-         Distance is about 30.8 for an outermost ring of 7.55: half the
-         visible height is 30.8·tan(17°) = 9.4, and the widest thing on screen
-         is that ring plus an icon, about 8.1, so every ellipse closes inside
-         the canvas at any aspect down to about 0.86. */
-      camera={{ position: CAMERA_POSITION, fov: 34 }}
-      /* Stop the render loop entirely once the hero scrolls away. Left on
-         "always" the scene keeps drawing twelve orbits behind every other
-         section — burning battery and competing with the rest of the page for
-         the compositor the whole way down. */
-      /* "demand" rather than "never" when paused: it still draws the one
-         frame a fresh mount needs (so the scene reports ready, and the route
-         veil coming back to a page scrolled past the hero is not left
-         waiting), then draws nothing more until it is back in view. */
-      frameloop={paused || held ? "demand" : "always"}
-      /* 1.5 at most: past that, a hidpi laptop fills about 3x the pixels of a
-         1x screen, every one multisampled, for orbits that look the same. */
-      dpr={[1, 1.5]}
-      gl={{ antialias: true, powerPreference: "high-performance" }}
-      // a machine without WebGL still gets a hero, just a flat one
-      fallback={
-        <div className="flex size-full items-center justify-center font-sans text-xs text-muted">
-          WebGL unavailable — solar view offline
-        </div>
-      }
-    >
-      <FirstFrame onReady={onReady} />
-      <Scene
-        bodies={bodies}
-        accent={accent}
-        hovered={hovered}
-        onHover={setHovered}
-      />
-      {/* Centred on the star. It used to sit high to push the system clear of
-          the hero headline; in its own section there's nothing to dodge.
-
-          No autoRotate. Each band is tilted about the same world axis by a
-          different amount, so the nested layout only holds from the framing
-          camera's heading; as autoRotate walked the camera round, those tilts
-          turned into sideways rolls and the rings drifted across each other
-          within a few minutes. The bodies already orbit, so the scene still
-          moves. */}
-      <OrbitControls
-        target={[0, 0, 0]}
-        enablePan={false}
-        enableZoom={false}
-        minPolarAngle={Math.PI * 0.16}
-        maxPolarAngle={Math.PI * 0.52}
-        dampingFactor={0.06}
-      />
-    </Canvas>
-  );
+  return accent;
 }
+
+export { mulberry32, speckMaterial, glowTexture, clamp01 };

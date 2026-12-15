@@ -49,6 +49,12 @@ export function CommandPalette() {
   const items: Item[] = useMemo(() => {
     const go = (href: string) => () => {
       close();
+      // a section of the home page, asked for from another page (a case
+      // study): go home, to that section
+      if (href.startsWith("#") && !document.querySelector(href)) {
+        router.push(`/${href}`);
+        return;
+      }
       if (href.startsWith("#")) {
         /* Through Lenis, like every other glide on the site: the browser's own
            smooth scroll fought it. A frame later, once closing has released
@@ -208,7 +214,7 @@ export function CommandPalette() {
       z={160}
       footer={
         <div
-          className="flex items-center gap-4 border-t px-4 py-2 font-sans text-[11px] text-muted/70"
+          className="flex items-center gap-4 border-t px-4 py-2 font-sans text-label text-muted/90"
           style={{ borderColor: "color-mix(in oklab, var(--accent) 14%, transparent)" }}
         >
           <span className="flex items-center gap-1.5"><ArrowUpDown aria-hidden className="size-3" /> navigate</span>
@@ -238,7 +244,7 @@ export function CommandPalette() {
           spellCheck={false}
           autoComplete="off"
           aria-label="Search sections, projects and actions"
-          className="w-full bg-transparent py-3.5 font-sans text-sm text-fg outline-none placeholder:text-muted/60"
+          className="w-full bg-transparent py-3.5 font-sans text-sm text-fg outline-none placeholder:text-muted/90"
         />
       </div>
 
@@ -261,7 +267,7 @@ export function CommandPalette() {
           return (
             <div key={`${item.group}-${item.label}`}>
               {header && (
-                <p className="flex items-center gap-2 px-3 pb-1.5 pt-3.5 font-sans text-[11px] uppercase tracking-[0.18em] text-accent/75">
+                <p className="flex items-center gap-2 px-3 pb-1.5 pt-3.5 eyebrow text-accent/75">
                   <Icon aria-hidden className="size-3" />
                   {name}
                 </p>
@@ -276,13 +282,13 @@ export function CommandPalette() {
               >
                 <Icon
                   aria-hidden
-                  className={`size-3.5 shrink-0 transition-colors ${on ? "text-accent" : "text-muted/50"}`}
+                  className={`size-3.5 shrink-0 transition-colors ${on ? "text-accent" : "text-muted/90"}`}
                 />
                 <span className="max-w-[55%] shrink-0 truncate text-sm">{item.label}</span>
                 {item.hint && (
                   <span
                     className={`ml-auto min-w-0 truncate text-right font-sans text-xs transition-colors ${
-                      on ? "text-accent/80" : "text-muted/60"
+                      on ? "text-accent/80" : "text-muted/90"
                     }`}
                   >
                     {item.hint}

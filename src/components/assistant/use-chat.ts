@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { contact, experience, pillars, projects } from "@/lib/data";
 import { offlineAnswer, type Kb } from "@/lib/assistant/knowledge";
 import { parseReply } from "@/lib/assistant/protocol";
+import { signal } from "@/lib/signals";
+import { readStore, writeStore } from "@/lib/storage";
 
 /* ── the conversation ───────────────────────────────────────────────────────
    Owns the thread and talks to /api/guide. A reply streams in token by token;
@@ -41,7 +43,7 @@ const uid = () => `${Date.now().toString(36)}-${(seq++).toString(36)}`;
 
 function load(): ChatMessage[] {
   try {
-    const raw = sessionStorage.getItem(STORE);
+    const raw = readStore("session", STORE);
     const parsed = raw ? (JSON.parse(raw) as ChatMessage[]) : [];
     // a reply that was streaming when the page went away is as far as it got
     return Array.isArray(parsed)
@@ -93,8 +95,8 @@ export function useChat({ page, section }: { page: string; section: () => string
   useEffect(() => {
     if (!hydrated || busy) return; // write once a reply settles, not on every token
     try {
-      if (messages.length) sessionStorage.setItem(STORE, JSON.stringify(messages.slice(-MAX_STORED)));
-      else sessionStorage.removeItem(STORE);
+      if (messages.length) writeStore("session", STORE, JSON.stringify(messages.slice(-MAX_STORED)));
+      else writeStore("session", STORE, null);
     } catch {}
   }, [messages, busy, hydrated]);
 
@@ -218,6 +220,8 @@ export function useChat({ page, section }: { page: string; section: () => string
     (text: string) => {
       const q = text.trim().slice(0, 4000);
       if (!q) return;
+      // asking at all is one of the site's hidden signals
+      signal("ask");
       if (abortRef.current) {
         queuedRef.current = q;
         return;

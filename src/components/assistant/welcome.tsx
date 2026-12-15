@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
-import { Briefcase, Compass, Mail, Trophy } from "lucide-react";
+import { AudioLines, Briefcase, Compass, Mail, Trophy } from "lucide-react";
 import { projects } from "@/lib/data";
 
 /* The first screen, kept quiet: who this is, four starting points that cover
@@ -50,11 +50,14 @@ export function Welcome({
   section,
   onMission,
   onAsk,
+  onTalk,
 }: {
   page: string;
   section?: string;
   onMission: (m: Mission) => void;
   onAsk: (q: string) => void;
+  /** start a spoken conversation */
+  onTalk?: () => void;
 }) {
   const reduced = useReducedMotion();
   const [hello, setHello] = useState("Hello.");
@@ -70,13 +73,32 @@ export function Welcome({
   return (
     <div className="flex min-h-full flex-col px-5 pb-4 pt-6">
       <motion.div {...rise(0)}>
-        <h2 className="text-[20px] font-semibold leading-tight tracking-[-0.02em] text-fg">{hello}</h2>
-        <p className="mt-1 text-[13px] leading-relaxed text-muted">
+        <h2 className="text-xl font-semibold leading-tight tracking-[-0.02em] text-fg">{hello}</h2>
+        <p className="mt-1 text-note leading-relaxed text-muted">
           I&apos;m Asad&apos;s assistant. Ask me anything about his work, or pick a starting point.
         </p>
       </motion.div>
 
-      <div className="mt-5 grid grid-cols-2 gap-2">
+      {onTalk && (
+        <motion.button
+          {...rise(0)}
+          type="button"
+          onClick={onTalk}
+          className="group mt-5 flex w-full items-center gap-3 rounded-2xl border border-accent/25 bg-[linear-gradient(120deg,rgba(34,211,238,0.12),rgba(167,139,250,0.08))] px-3.5 py-3 text-left transition-colors hover:border-accent/45"
+        >
+          <span className="relative grid size-10 shrink-0 place-items-center rounded-full bg-accent/15 text-accent">
+            <span aria-hidden className="absolute inset-0 rounded-full border border-accent/40 motion-safe:animate-ping [animation-duration:2.4s]" />
+            <AudioLines className="size-[18px]" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-semibold text-fg">Talk to me</span>
+            <span className="block text-xs text-muted">Ask out loud and hear the answer, hands free.</span>
+          </span>
+          <span className="text-label text-accent/80 transition-transform group-hover:translate-x-0.5">Start →</span>
+        </motion.button>
+      )}
+
+      <div className="mt-3 grid grid-cols-2 gap-2">
         {MISSIONS.map((m, i) => (
           <motion.button
             key={m.id}
@@ -84,7 +106,7 @@ export function Welcome({
             type="button"
             onClick={() => onMission(m.id)}
             title={m.body}
-            className="flex items-center gap-2.5 rounded-xl border border-white/[0.08] bg-white/[0.025] px-3 py-2.5 text-left text-[13px] font-medium text-fg/90 transition-colors hover:border-white/20 hover:bg-white/[0.05] hover:text-fg"
+            className="flex items-center gap-2.5 rounded-xl border border-line-soft bg-white/[0.025] px-3 py-2.5 text-left text-note font-medium text-fg/90 transition-colors hover:border-line-strong hover:bg-white/[0.05] hover:text-fg"
           >
             <m.Icon className="size-4 shrink-0" style={{ color: m.tone }} />
             {m.title}
@@ -93,7 +115,7 @@ export function Welcome({
       </div>
 
       <motion.div {...rise(5)} className="mt-6">
-        <p className="mb-2 text-[11px] text-muted/80">Try asking</p>
+        <p className="mb-2 text-label text-muted/90">Try asking</p>
         <div className="flex flex-col items-start gap-1.5">
           {suggestionsFor(page, section).map((q) => (
             <button key={q} type="button" onClick={() => onAsk(q)} className="as-chip">

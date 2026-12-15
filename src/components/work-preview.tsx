@@ -4,15 +4,22 @@
 import Image from "next/image";
 import { projects } from "@/lib/data";
 
+/** a window's title bar: the same on the drawn mockups and the framed screenshots */
+function TitleBar({ title }: { title: string }) {
+  return (
+    <div className="flex shrink-0 items-center gap-1.5 border-b border-line px-3 py-2">
+      <span className="size-2 rounded-full bg-[#ff5f57]" />
+      <span className="size-2 rounded-full bg-[#febc2e]" />
+      <span className="size-2 rounded-full bg-[#28c840]" />
+      <span className="ml-2 truncate font-mono text-[9px] text-muted">{title}</span>
+    </div>
+  );
+}
+
 function Chrome({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="w-[280px] overflow-hidden rounded-lg border border-line bg-bg shadow-2xl">
-      <div className="flex items-center gap-1.5 border-b border-line px-3 py-2">
-        <span className="size-2 rounded-full bg-[#ff5f57]" />
-        <span className="size-2 rounded-full bg-[#febc2e]" />
-        <span className="size-2 rounded-full bg-[#28c840]" />
-        <span className="ml-2 font-mono text-[9px] text-muted">{title}</span>
-      </div>
+      <TitleBar title={title} />
       <div className="p-3">{children}</div>
     </div>
   );
@@ -132,6 +139,30 @@ export function ProjectVisual({
   sizes?: string;
 }) {
   const project = projects.find((p) => p.slug === slug);
+
+  /* On a card, a screenshot sits in a window on the card's dark ground, the
+     same as the drawn mockups do, so the grid reads as one set rather than
+     some cards bleeding a bright capture edge to edge and others not. The
+     window runs off the bottom of the card, showing the top of the app. */
+  if (project?.image && variant === "card") {
+    return (
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(80%_70%_at_50%_0%,color-mix(in_oklab,var(--c,var(--accent))_14%,transparent),transparent_70%)]">
+        <div className="absolute inset-x-[8%] bottom-[-6%] top-[11%] flex flex-col overflow-hidden rounded-lg border border-line bg-bg shadow-2xl">
+          <TitleBar title={project.title.toLowerCase()} />
+          <div className="relative flex-1">
+            <Image
+              src={project.image}
+              alt={`${project.title} interface`}
+              fill
+              sizes={sizes}
+              loading="lazy"
+              className="object-cover object-top"
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (project?.image) {
     return (

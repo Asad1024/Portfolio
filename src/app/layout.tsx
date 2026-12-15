@@ -6,6 +6,7 @@ import "./globals.css";
 import { Nav } from "@/components/nav";
 import { Terminal } from "@/components/terminal";
 import { Preloader } from "@/components/preloader";
+import { Signals } from "@/components/signals";
 import { SmoothScroll } from "@/components/smooth-scroll";
 import { Starfield } from "@/components/space/starfield";
 import { CommandPalette } from "@/components/command-palette";
@@ -14,6 +15,8 @@ import { ConsoleEgg } from "@/components/console-egg";
 import { SkyDimmer } from "@/components/sky-dimmer";
 import { Assistant } from "@/components/assistant/assistant";
 import { RouteVeil } from "@/components/route-veil";
+import { Cursor } from "@/components/cursor";
+import { MotionProvider } from "@/components/motion-provider";
 
 /* One face: Geist carries everything, headlines, labels and text alike, with
    accent words picked out in colour rather than a second typeface. Geist Mono,
@@ -61,7 +64,11 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  interactiveWidget: "resizes-content",
+  // the keyboard overlays the page rather than shrinking it: the pinned
+  // sections are sized in svh, and a resized layout viewport would collapse
+  // and re-pin them all under a visitor typing into the assistant (which
+  // follows the visible viewport itself, see assistant/panel)
+  interactiveWidget: "resizes-visual",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -76,7 +83,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         {/* Runs before first paint: a visitor who has already seen the intro
             this session must not get even a frame of its cover. */}
         <Script id="boot-flag" strategy="beforeInteractive">
-          {"try{if(sessionStorage.getItem('booted')==='1')document.documentElement.setAttribute('data-booted','')}catch(e){}"}
+          {
+            "try{if(sessionStorage.getItem('booted')==='1')document.documentElement.setAttribute('data-booted','')}catch(e){}"
+          }
         </Script>
         {/* First stop for a keyboard or screen reader: the page opens with a
             fixed header and a WebGL hero, so without this the way to the
@@ -90,25 +99,35 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         >
           skip to content
         </a>
-        <Preloader />
-        <SmoothScroll />
-        <Nav />
-        {/* Page-wide sky: starfield plus two nebula washes, fixed behind every
+        <MotionProvider>
+          <Preloader />
+          <SmoothScroll />
+          <Nav />
+          {/* Page-wide sky: starfield plus two nebula washes, fixed behind every
             section so the site reads as one continuous piece of space rather
             than a stack of separately dark panels. */}
-        <div aria-hidden className="nebula pointer-events-none fixed inset-0 z-0">
-          <Starfield />
-        </div>
-        <main id="main" tabIndex={-1} className="relative flex-1 outline-none">{children}</main>
-        {/* The curtain between pages: here rather than in the page template so
+          <div aria-hidden className="nebula pointer-events-none fixed inset-0 z-0">
+            <Starfield />
+          </div>
+          {/* The home page's 3D scene is portalled in here (see space/universe):
+            above the sky, below every page, and outside the route template,
+            whose transform would otherwise pin a fixed layer to it. */}
+          <div id="universe-root" aria-hidden className="pointer-events-none fixed inset-0 z-0" />
+          <main id="main" tabIndex={-1} className="relative flex-1 outline-none">
+            {children}
+          </main>
+          {/* The curtain between pages: here rather than in the page template so
             it can start on the press of a link, before the next page exists. */}
-        <RouteVeil />
-        <Terminal />
-        <CommandPalette />
-        <MatrixRain />
-        <ConsoleEgg />
-        <SkyDimmer />
-        <Assistant />
+          <RouteVeil />
+          <Terminal />
+          <CommandPalette />
+          <MatrixRain />
+          <ConsoleEgg />
+          <SkyDimmer />
+          <Assistant />
+          <Signals />
+          <Cursor />
+        </MotionProvider>
       </body>
     </html>
   );

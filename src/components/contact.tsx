@@ -1,9 +1,66 @@
 import { contact } from "@/lib/data";
 import { Reveal } from "./reveal";
 import { Magnetic } from "./magnetic";
-import { LocalTime } from "./local-time";
+import { SiteFooter } from "./site-footer";
 import { GithubGraph } from "./github-graph";
 import { ArrowUpRight, Download } from "lucide-react";
+
+/** Every way to reach me, as one row of buttons. `light` sets them for the
+ *  white page past the event horizon. */
+export function ContactLinks({ className = "" }: { className?: string }) {
+  return (
+    <div className={`flex flex-wrap items-center gap-3 ${className}`}>
+      <Magnetic>
+        <a
+          href={`mailto:${contact.email}`}
+          className="btn btn-solid btn-lg"
+        >
+          {contact.email}
+          <ArrowUpRight aria-hidden className="size-4" />
+        </a>
+      </Magnetic>
+      <Magnetic>
+        <a
+          href={contact.phoneHref}
+          className="btn btn-ghost btn-lg"
+        >
+          {contact.phone}
+        </a>
+      </Magnetic>
+      <Magnetic>
+        <a
+          href="/Asad-Shah-Resume.pdf"
+          target="_blank"
+          rel="noreferrer"
+          className="btn btn-ghost btn-lg"
+        >
+          <Download aria-hidden className="size-4" />
+          Résumé
+        </a>
+      </Magnetic>
+      <Magnetic>
+        <a
+          href={contact.github}
+          target="_blank"
+          rel="noreferrer"
+          className="btn btn-ghost btn-lg"
+        >
+          GitHub
+        </a>
+      </Magnetic>
+      <Magnetic>
+        <a
+          href={contact.linkedin}
+          target="_blank"
+          rel="noreferrer"
+          className="btn btn-ghost btn-lg"
+        >
+          LinkedIn
+        </a>
+      </Magnetic>
+    </div>
+  );
+}
 
 export function Contact() {
   return (
@@ -26,72 +83,23 @@ export function Contact() {
 
       <div className="relative mx-auto max-w-shell px-6 pb-44 pt-12 sm:pb-52 sm:pt-14">
         <Reveal>
-          <p className="flex items-center gap-3 font-sans text-[11px] uppercase tracking-[0.22em]">
+          <p className="flex items-center gap-3 eyebrow">
             <span className="text-accent">05</span>
             <span aria-hidden className="h-px w-8 bg-accent/50" />
             <span className="text-muted">Contact</span>
           </p>
-          <h2 className="mt-6 max-w-5xl font-sans text-[clamp(2.3rem,5vw,4.25rem)] font-semibold leading-[0.98] tracking-[-0.045em]">
+          <h2 className="h-display mt-6 max-w-5xl">
             Let&apos;s build something <br className="hidden sm:block" />
             <span className="text-accent text-glow">worth shipping.</span>
           </h2>
-          <p className="mt-6 max-w-xl text-[17px] leading-relaxed text-muted">
+          <p className="mt-6 max-w-xl text-lead leading-relaxed text-muted">
             Open to full-time roles and freelance builds. Tell me what you&apos;re making and where
             it needs to go.
           </p>
         </Reveal>
 
         <Reveal delay={0.15}>
-          <div className="mt-9 flex flex-wrap items-center gap-3">
-            <Magnetic>
-              <a
-                href={`mailto:${contact.email}`}
-                className="flex items-center gap-3 rounded-full bg-fg px-7 py-4 text-[15px] font-medium text-bg transition-opacity hover:opacity-85"
-              >
-                {contact.email}
-                <ArrowUpRight aria-hidden className="size-4" />
-              </a>
-            </Magnetic>
-            <Magnetic>
-              <a
-                href={contact.phoneHref}
-                className="inline-flex items-center rounded-full border border-line px-7 py-4 text-[15px] text-fg/80 transition-colors hover:border-accent hover:text-accent"
-              >
-                {contact.phone}
-              </a>
-            </Magnetic>
-            <Magnetic>
-              <a
-                href="/Asad-Shah-Resume.pdf"
-                target="_blank"
-                rel="noreferrer"
-                className="flex items-center gap-2.5 rounded-full border border-line px-7 py-4 text-[15px] text-fg/80 transition-colors hover:border-accent hover:text-accent"
-              >
-                <Download aria-hidden className="size-4" />
-                Résumé
-              </a>
-            </Magnetic>
-            <Magnetic>
-              <a
-                href={contact.github}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center rounded-full border border-line px-7 py-4 text-[15px] text-fg/80 transition-colors hover:border-accent hover:text-accent"
-              >
-                GitHub
-              </a>
-            </Magnetic>
-            <Magnetic>
-              <a
-                href={contact.linkedin}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center rounded-full border border-line px-7 py-4 text-[15px] text-fg/80 transition-colors hover:border-accent hover:text-accent"
-              >
-                LinkedIn
-              </a>
-            </Magnetic>
-          </div>
+          <ContactLinks className="mt-9" />
         </Reveal>
 
         {/* live proof: the actual contribution graph */}
@@ -99,12 +107,7 @@ export function Contact() {
           <GithubGraph />
         </Reveal>
 
-        <div className="mt-12 flex flex-col items-start justify-between gap-4 border-t border-line pt-8 font-sans text-xs text-muted sm:flex-row sm:items-center">
-          <p>
-            © {new Date().getFullYear()} Asad Shah · Lahore, Pakistan
-          </p>
-          <LocalTime />
-        </div>
+        <SiteFooter />
       </div>
     </section>
   );

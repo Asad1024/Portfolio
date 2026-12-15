@@ -117,7 +117,7 @@ export function ProjectCard({ slug, index, onOpen }: { slug: string; index: numb
       className="as-card group flex w-full items-stretch gap-3 p-2.5 text-left"
       aria-label={`${p.title}: ${p.tagline}. Open case study`}
     >
-      <span className="relative block w-[5.5rem] shrink-0 overflow-hidden rounded-[0.6rem] border border-white/10 bg-[#070b16]">
+      <span className="relative block w-[5.5rem] shrink-0 overflow-hidden rounded-xl border border-line bg-surface-1">
         {p.image ? (
           <Image
             src={p.image}
@@ -127,21 +127,21 @@ export function ProjectCard({ slug, index, onOpen }: { slug: string; index: numb
             className="object-cover object-top opacity-90 transition duration-500 group-hover:scale-[1.06] group-hover:opacity-100"
           />
         ) : (
-          <span className="flex size-full items-center justify-center font-mono text-[11px] text-accent/80">{p.index}</span>
+          <span className="flex size-full items-center justify-center font-mono text-label text-accent/80">{p.index}</span>
         )}
       </span>
       <span className="min-w-0 flex-1 py-0.5">
-        <span className="flex items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.18em] text-accent/80">
+        <span className="flex items-center gap-1.5 eyebrow text-accent/80">
           {[p.company, p.year].filter(Boolean).join(" · ")}
         </span>
-        <span className="mt-0.5 flex items-center gap-1 text-[13.5px] font-semibold tracking-tight text-fg">
+        <span className="mt-0.5 flex items-center gap-1 text-sm font-semibold tracking-tight text-fg">
           <span className="truncate">{p.title}</span>
           <ArrowUpRight className="size-3.5 shrink-0 text-muted transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-accent" />
         </span>
-        <span className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-muted">{p.tagline}</span>
+        <span className="mt-0.5 line-clamp-2 text-xs leading-snug text-muted">{p.tagline}</span>
         <span className="mt-1.5 flex flex-wrap gap-1">
           {p.keyStack.slice(0, 3).map((t) => (
-            <span key={t} className="flex items-center gap-1 rounded-full border border-white/[0.07] bg-white/[0.03] px-1.5 py-0.5 text-[10px] text-fg/70">
+            <span key={t} className="flex items-center gap-1 rounded-full border border-line-soft bg-white/[0.03] px-1.5 py-0.5 text-micro text-fg/70">
               <TechIcon name={t} size={10} />
               {t}
             </span>
@@ -185,18 +185,18 @@ export function ContactCard({ onEmail }: { onEmail: () => void }) {
           <span className="absolute -bottom-0.5 -right-0.5 size-3 rounded-full border-2 border-[#070b16] bg-emerald-400" />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-[13.5px] font-semibold tracking-tight text-fg">{profile.name}</p>
-          <p className="text-[11px] text-muted">
+          <p className="text-sm font-semibold tracking-tight text-fg">{profile.name}</p>
+          <p className="text-label text-muted">
             Open to work · Lahore{time && <span className="text-fg/70"> · {time} there</span>}
           </p>
         </div>
       </div>
-      <div className="mt-3 flex items-center gap-1.5 rounded-xl border border-white/[0.07] bg-black/30 py-1 pl-3 pr-1">
-        <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-fg/85">{contact.email}</span>
+      <div className="mt-3 flex items-center gap-1.5 rounded-xl border border-line-soft bg-black/30 py-1 pl-3 pr-1">
+        <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg/85">{contact.email}</span>
         <button
           type="button"
           onClick={copy}
-          className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-muted transition hover:bg-white/5 hover:text-fg"
+          className="flex items-center gap-1 rounded-lg px-2 py-1 text-label text-muted transition hover:bg-white/5 hover:text-fg"
           aria-label="Copy email address"
         >
           {copied ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
@@ -248,11 +248,11 @@ export function FitGauge({ score, label }: { score: number; label: string }) {
         </text>
       </svg>
       <div>
-        <p className="font-mono text-[9.5px] uppercase tracking-[0.2em] text-muted">Role match</p>
-        <p className="text-[15px] font-semibold tracking-tight" style={{ color: tone }}>
+        <p className="eyebrow text-muted">Role match</p>
+        <p className="text-body font-semibold tracking-tight" style={{ color: tone }}>
           {label} <span className="sr-only">, {score} out of 100</span>
         </p>
-        <p className="text-[11px] text-muted">From shipped work on this site</p>
+        <p className="text-label text-muted">From shipped work on this site</p>
       </div>
     </div>
   );

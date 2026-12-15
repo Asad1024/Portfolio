@@ -19,6 +19,16 @@
   --ring: rgba(34, 211, 238, 0.45);
   --star: rgba(255, 255, 255, 0.9);
   --void: #010206;
+
+  /* surfaces, darkest to lightest: the page, a card on it, a panel or
+     popover over that. Every dark fill on the site is one of these. */
+  --surface-1: #070a14;
+  --surface-2: #0b0f1c;
+  /* hairlines: soft inside a card, the default, and strong for emphasis */
+  --line-soft: rgba(232, 236, 245, 0.06);
+  --line-strong: rgba(232, 236, 245, 0.16);
+  /* "available", "live", "online": one colour wherever it appears */
+  --status-ok: var(--green);
 }
 
 @theme inline {
@@ -31,6 +41,26 @@
   --color-green: var(--green);
   --color-card: var(--card);
   --color-void: var(--void);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-line-soft: var(--line-soft);
+  --color-line-strong: var(--line-strong);
+  --color-status-ok: var(--status-ok);
+
+  /* The type scale. Whole pixels only, one name per size; the decorative
+     product mockups are the only place anything smaller appears.
+       micro 10 · label 11 · xs 12 · note 13 · sm 14 · body 15 · base 16
+       · lead 17 · lg 18 · xl 20 · 2xl 24 … (Tailwind's own above) */
+  --text-micro: 0.625rem;
+  --text-micro--line-height: 1.4;
+  --text-label: 0.6875rem;
+  --text-label--line-height: 1.45;
+  --text-note: 0.8125rem;
+  --text-note--line-height: 1.5;
+  --text-body: 0.9375rem;
+  --text-body--line-height: 1.6;
+  --text-lead: 1.0625rem;
+  --text-lead--line-height: 1.6;
   --font-sans: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, "Cascadia Code", monospace;
 
@@ -331,6 +361,130 @@ body::after {
   [contenteditable="true"] {
     cursor: text;
   }
+
+  /* Once the drawn pointer (components/cursor) is running, the system one
+     steps aside everywhere except text fields, where the caret stays. */
+  html.has-cursor,
+  html.has-cursor * {
+    cursor: none !important;
+  }
+  html.has-cursor input,
+  html.has-cursor textarea,
+  html.has-cursor [contenteditable="true"] {
+    cursor: text !important;
+  }
+}
+
+/* ── the drawn pointer ── */
+.cur {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 2147483000;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  will-change: transform;
+}
+.cur[data-shown="1"] { opacity: 1; }
+.cur[data-mode="text"] { opacity: 0; }
+.cur-dot {
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(4, 5, 10, 0.55), 0 0 12px 2px rgba(34, 211, 238, 0.65);
+}
+.cur-dot[data-mode="label"] { opacity: 0; }
+.cur-ring {
+  scale: 1;
+  transition: opacity 0.2s ease, scale 0.25s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.cur-ring[data-pressed="1"] { scale: 0.82; }
+.cur-shape {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 34px;
+  height: 34px;
+  translate: -50% -50%;
+  border-radius: 999px;
+  border: 1px solid rgba(232, 236, 245, 0.38);
+  box-shadow: 0 0 0 1px rgba(4, 5, 10, 0.25);
+  transition: width 0.35s cubic-bezier(0.2, 0.7, 0.2, 1), height 0.35s cubic-bezier(0.2, 0.7, 0.2, 1),
+    background-color 0.3s ease, border-color 0.3s ease;
+}
+.cur-ring[data-mode="link"] .cur-shape {
+  width: 52px;
+  height: 52px;
+  border-color: rgba(34, 211, 238, 0.75);
+  background-color: rgba(34, 211, 238, 0.08);
+}
+.cur-ring[data-mode="label"] .cur-shape {
+  width: 74px;
+  height: 74px;
+  border-color: transparent;
+  background-color: rgba(34, 211, 238, 0.92);
+  box-shadow: 0 10px 30px -8px rgba(34, 211, 238, 0.6);
+}
+/* a moon on the ring's orbit */
+.cur-orbit {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 34px;
+  height: 34px;
+  translate: -50% -50%;
+  animation: cur-orbit 2.6s linear infinite;
+  transition: width 0.35s cubic-bezier(0.2, 0.7, 0.2, 1), height 0.35s cubic-bezier(0.2, 0.7, 0.2, 1), opacity 0.2s ease;
+}
+.cur-orbit > span {
+  position: absolute;
+  left: 50%;
+  top: -2px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 999px;
+  background: #22d3ee;
+  box-shadow: 0 0 8px 1px rgba(34, 211, 238, 0.9);
+}
+.cur-ring[data-mode="link"] .cur-orbit { width: 52px; height: 52px; animation-duration: 1.3s; }
+.cur-ring[data-mode="label"] .cur-orbit { opacity: 0; }
+@keyframes cur-orbit { to { rotate: 360deg; } }
+.cur-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  translate: -50% -50%;
+  font: 600 10.5px/1 var(--font-geist-mono, ui-monospace), monospace;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #04121a;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+.cur-ring[data-mode="label"] .cur-label { opacity: 1; transition-delay: 0.08s; }
+.cur-ripple {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 2147482999;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 999px;
+  border: 1px solid rgba(34, 211, 238, 0.8);
+  pointer-events: none;
+  animation: cur-ripple 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
+}
+@keyframes cur-ripple {
+  to { scale: 6; opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cur-orbit { animation: none; }
 }
 
 /* ── architecture pipeline ──────────────────────────────────────────────
@@ -413,7 +567,8 @@ html[data-booted] [data-boot-cover] {
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
-  border-radius: 6px;
+  /* no border-radius here: an outline follows the element's own corners,
+     and a radius set outside the layers would square off every pill */
 }
 input:focus-visible,
 textarea:focus-visible {
@@ -485,6 +640,80 @@ textarea:focus-visible {
    A mission console rather than a chat box: dark glass edged in light, with holographic cards for the things a reply can
    show. On the page itself, the guide layer dims the sky around whatever
    Nova is pointing at and frames it in lock-on brackets. */
+/* ── shared pieces ──────────────────────────────────────────────────────────
+   One button, one label, one tag, used everywhere, so a call to action looks
+   and behaves the same in the hero, the case studies and the error pages. */
+@layer components {
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.2s ease;
+  }
+  /* sizes are utilities (below), so they take breakpoints: btn-md sm:btn-lg */
+  /* the one primary: light on the dark sky */
+  .btn-solid { background: var(--fg); color: var(--bg); }
+  .btn-solid:hover { background: #ffffff; }
+  /* secondary: a hairline that lights up */
+  .btn-ghost { border-color: var(--line-strong); background: color-mix(in oklab, var(--bg) 70%, transparent); color: color-mix(in oklab, var(--fg) 90%, transparent); }
+  .btn-ghost:hover { border-color: color-mix(in oklab, var(--accent) 55%, transparent); color: var(--accent); }
+  /* for the rare moment of celebration (a found signal) */
+  .btn-accent { background: var(--accent); color: #04121a; font-weight: 600; }
+  .btn-accent:hover { background: #67e8f9; }
+  .btn:active { transform: scale(0.97); }
+
+  /* the small uppercase label over a section, a card or a field */
+  .eyebrow {
+    font-family: var(--font-sans);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    line-height: 1.4;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  /* two heading sizes: a section's title, and the display line that closes
+     the page (contact). Everything else is Tailwind's scale. */
+  .h-section {
+    font-family: var(--font-sans);
+    font-size: clamp(2rem, 4.4vw, 3.4rem);
+    font-weight: 600;
+    line-height: 1.04;
+    letter-spacing: -0.035em;
+  }
+  .h-display {
+    font-family: var(--font-sans);
+    font-size: clamp(2.2rem, 5vw, 4.25rem);
+    font-weight: 600;
+    line-height: 0.98;
+    letter-spacing: -0.045em;
+  }
+
+  /* a technology or a fact, in a pill */
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: color-mix(in oklab, var(--surface-1) 70%, transparent);
+    padding: 0.25rem 0.625rem;
+    font-size: 0.75rem;
+    line-height: 1.4;
+    color: color-mix(in oklab, var(--fg) 85%, transparent);
+  }
+}
+
+@utility btn-sm { height: 2.25rem; padding-inline: 1rem; font-size: 0.8125rem; }
+@utility btn-md { height: 2.75rem; padding-inline: 1.35rem; font-size: 0.875rem; }
+@utility btn-lg { height: 3.25rem; padding-inline: 1.75rem; font-size: 0.9375rem; }
+
 /* in the components layer, so a utility class on the element always wins */
 @layer components {
   .as-shell {
@@ -495,7 +724,7 @@ textarea:focus-visible {
     background:
       radial-gradient(120% 50% at 100% 0%, color-mix(in oklab, var(--accent) 11%, transparent), transparent 62%),
       radial-gradient(90% 45% at 0% 100%, color-mix(in oklab, var(--violet) 12%, transparent), transparent 60%),
-      linear-gradient(180deg, #090d19, #04060d);
+      linear-gradient(180deg, var(--surface-2), var(--bg));
     box-shadow:
       0 40px 100px -30px rgba(0, 0, 0, 0.9),
       0 30px 90px -40px color-mix(in oklab, var(--accent) 45%, transparent),
@@ -697,7 +926,7 @@ textarea:focus-visible {
 .xp-card {
   background:
     linear-gradient(160deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.01) 40%),
-    #070a14;
+    var(--surface-1);
   box-shadow: 0 40px 100px -40px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 .xp-glow {
@@ -714,10 +943,10 @@ textarea:focus-visible {
   opacity: 0.6;
 }
 
-/* intro film title cards: each letter rises into place a beat after the last.
-   Opacity and movement only: a blur per letter repainted every letter on
-   every frame, over a canvas that is itself repainting every frame. Timed to
-   the shorter cut, so a full line is up within about a second. */
+/* ── the opening (the first-visit Big Bang, see preloader) ──────────────── */
+/* title cards: each letter rises into place a beat after the last. Opacity
+   and movement only: a blur per letter would repaint every letter on every
+   frame, over a canvas that is itself repainting every frame. */
 @keyframes film-letter {
   from { opacity: 0; transform: translateY(0.35em); }
   to { opacity: 1; transform: none; }
@@ -730,12 +959,37 @@ textarea:focus-visible {
 /* the skip hint, arriving once the film has started rather than with it */
 @keyframes film-hint { from { opacity: 0; } }
 .film-hint { animation: film-hint 0.8s ease 1s both; }
-
-
+@keyframes ign-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.ign-doors > * { animation: ign-in 700ms cubic-bezier(0.2, 0.7, 0.2, 1) 500ms both; }
+.ign-doors > :nth-child(2) { animation-delay: 800ms; }
+.ign-doors.ign-leaving > * { opacity: 0; transform: translateY(-6px); transition: opacity 260ms ease, transform 260ms ease; animation: none; }
+.ign-eq i {
+  display: block;
+  width: 3px;
+  border-radius: 2px;
+  background: currentColor;
+  animation: ign-eq 900ms ease-in-out infinite alternate;
+}
+.ign-eq i:nth-child(1) { height: 40%; animation-delay: -200ms; }
+.ign-eq i:nth-child(2) { height: 100%; animation-delay: -600ms; }
+.ign-eq i:nth-child(3) { height: 65%; animation-delay: -400ms; }
+.ign-eq i:nth-child(4) { height: 30%; animation-delay: -800ms; }
+@keyframes ign-eq { from { transform: scaleY(0.3); } to { transform: scaleY(1); } }
+.ign-auto { transform: scaleX(0); animation: ign-auto linear forwards; }
+@keyframes ign-auto { to { transform: scaleX(1); } }
+/* the silent door's countdown: a ring that closes as the seconds run out */
+.ign-ring { stroke-dasharray: 100; stroke-dashoffset: 100; animation: ign-ring linear forwards; filter: drop-shadow(0 0 3px rgba(103, 232, 249, 0.8)); }
+@keyframes ign-ring { to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .ign-eq i, .film-letter, .ign-doors > * { animation: none; }
+}
 
 /* ── selected work: a stage lit in the project's colour (--tint) ──────────── */
 .sw-panel {
-  background: #060810;
+  background: var(--surface-1);
   box-shadow: 0 30px 80px -50px color-mix(in oklab, var(--tint) 18%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   transition: box-shadow 0.9s;
 }
@@ -790,7 +1044,7 @@ textarea:focus-visible {
    the edges. The hover is the border lighting up, not a glow being
    re-blurred on every frame of the transition. */
 .cap-card {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.01) 45%), #070a14;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.01) 45%), var(--surface-1);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   transition: border-color 0.4s;
 }
@@ -806,7 +1060,7 @@ textarea:focus-visible {
 .cap-box {
   background:
     radial-gradient(90% 60% at 50% 0%, color-mix(in oklab, var(--c) 4%, transparent), transparent 70%),
-    #080b14;
+    var(--surface-1);
 }
 .cap-tile { transition: border-color 0.3s, background 0.3s; }
 .cap-tile:hover { border-color: rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.04); }
@@ -890,38 +1144,6 @@ textarea:focus-visible {
   .cap-ring-run { animation: none; stroke-dashoffset: 0; }
 }
 
-/* ── Nova, the guide: a slow bob, a thruster that flickers while it talks or
-   thinks, and a beacon that blinks, faster while it thinks.
-
-   Animations on SVG shapes are not composited: every frame of one repaints
-   the drawing. So at rest Nova paints nothing per frame — the bob moves the
-   whole HTML wrapper on the compositor, the flame holds still, and the
-   beacon steps between two states (two paints a cycle, not sixty a second).
-   The flicker runs only while Nova is actually doing something. ── */
-.nova-bob { animation: nova-bob 3.6s ease-in-out 1.2s infinite; }
-@keyframes nova-bob {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-5px); }
-}
-.nova-flame {
-  transform-box: fill-box;
-  transform-origin: 50% 0%;
-  opacity: 0.8;
-}
-.nova:not([data-mood="idle"]) .nova-flame { animation: nova-flame 0.32s ease-in-out infinite; }
-@keyframes nova-flame {
-  0%, 100% { opacity: 0.85; transform: scaleY(1); }
-  50% { opacity: 0.55; transform: scaleY(0.78); }
-}
-.nova-beacon { animation: nova-beacon 1.6s steps(1, end) infinite; }
-.nova[data-mood="thinking"] .nova-beacon { animation-duration: 0.45s; }
-@keyframes nova-beacon {
-  0% { opacity: 1; }
-  50% { opacity: 0.3; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .nova-bob, .nova-flame, .nova-beacon, .nova:not([data-mood="idle"]) .nova-flame { animation: none; }
-}
 
 /* ── about: a still, faint edge of light round the portrait, and the cards ── */
 .ab-frame::before {
@@ -939,7 +1161,7 @@ textarea:focus-visible {
 }
 .ab-frame { box-shadow: 0 30px 80px -50px color-mix(in oklab, var(--accent) 30%, transparent); }
 .ab-card {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.01) 50%), #070a14;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.01) 50%), var(--surface-1);
   transition: border-color 0.4s, box-shadow 0.4s;
 }
 .ab-card:hover {
@@ -954,3 +1176,228 @@ textarea:focus-visible {
 .ab-card:hover .ab-card-glow { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
 }
+
+/* ── the Descent's dive ──────────────────────────────────────────────────────
+   The planet's own light floods in through the last half of the camera's dive
+   into its atmosphere, so the case study opens out of that light. */
+.dive-flash {
+  background: radial-gradient(
+    circle at 50% 50%,
+    color-mix(in oklab, var(--tint) 35%, white) 0%,
+    var(--tint) 28%,
+    color-mix(in oklab, var(--tint) 30%, var(--bg)) 62%,
+    var(--bg) 100%
+  );
+  opacity: 0;
+  transform: scale(0.35);
+  animation: dive-flash var(--dive, 1100ms) cubic-bezier(0.55, 0, 0.85, 0.35) forwards;
+}
+@keyframes dive-flash {
+  0%,
+  58% {
+    opacity: 0;
+    transform: scale(0.35);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.7);
+  }
+}
+
+/* the landing target breathes faintly so a planet reads as somewhere to go */
+.land::before {
+  content: "";
+  position: absolute;
+  inset: -10px;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--tint) 45%, transparent);
+  opacity: 0;
+  animation: land-breathe 3.2s ease-in-out infinite;
+}
+@keyframes land-breathe {
+  0%,
+  100% {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(1.02);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .land::before {
+    animation: none;
+  }
+}
+
+/* ── mission HUD stop rail ── the lit stop grows and takes its body's colour */
+.hud-stop[data-on] .hud-dot {
+  width: 1.75rem;
+  background: var(--c);
+  box-shadow: 0 0 10px var(--c);
+}
+.hud-stop[data-on]:hover .hud-label {
+  color: color-mix(in oklab, var(--c) 80%, white);
+}
+
+/* ── hidden signals ───────────────────────────────────────────────────────── */
+.sig-toast { animation: sig-in 500ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+@keyframes sig-in {
+  from { opacity: 0; transform: translate(-50%, 16px) scale(0.96); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+
+/* the comet: a bright head and a tail, crossing the screen once */
+.comet {
+  animation: comet-fly 3.6s cubic-bezier(0.3, 0.1, 0.6, 1) forwards;
+  cursor: crosshair;
+}
+.comet-head {
+  position: absolute;
+  inset: 40%;
+  border-radius: 9999px;
+  background: #fff;
+  box-shadow: 0 0 12px 4px #b9f5ff, 0 0 30px 8px rgba(34, 211, 238, 0.6);
+}
+.comet-tail {
+  position: absolute;
+  top: 50%;
+  right: 50%;
+  width: 180px;
+  height: 2px;
+  transform-origin: 100% 50%;
+  transform: translateY(-50%) rotate(var(--a));
+  background: linear-gradient(to left, rgba(185, 245, 255, 0.95), rgba(34, 211, 238, 0));
+  border-radius: 2px;
+}
+@keyframes comet-fly {
+  from { transform: translate(var(--x0), var(--y0)); opacity: 0; }
+  8% { opacity: 1; }
+  92% { opacity: 1; }
+  to { transform: translate(var(--x1), var(--y1)); opacity: 0; }
+}
+.comet-caught { animation-play-state: paused; pointer-events: none; }
+.comet-caught .comet-head { animation: comet-pop 600ms ease-out forwards; }
+.comet-caught .comet-tail { opacity: 0; transition: opacity 200ms; }
+@keyframes comet-pop {
+  to { transform: scale(8); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .comet { display: none; } }
+
+/* ── Mission Control: the site as a retro operating system ──────────────── */
+.mc {
+  background:
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.05) 0 1px, transparent 1px 3px),
+    #8f9aa8;
+  color: #0b0d12;
+  font-family: var(--font-mono);
+  animation: mc-boot 380ms steps(6) both;
+}
+@keyframes mc-boot { from { clip-path: inset(50% 0 50% 0); } to { clip-path: inset(0 0 0 0); } }
+.mc-bar { background: #e9e9e4; border-bottom: 2px solid #0b0d12; }
+.mc-win { background: #e9e9e4; border: 2px solid #0b0d12; box-shadow: 5px 5px 0 #0b0d12; }
+.mc-title { border-bottom: 2px solid #0b0d12; }
+.mc-stripes {
+  height: 10px;
+  background: repeating-linear-gradient(0deg, #0b0d12 0 1px, transparent 1px 3px);
+}
+.mc-close { width: 12px; height: 12px; border: 2px solid #0b0d12; background: #e9e9e4; }
+.mc-field { border: 1px solid #0b0d12; background: #fff; }
+.mc-btn { border: 2px solid #0b0d12; background: #fff; box-shadow: 2px 2px 0 #0b0d12; }
+.mc-btn:hover, .mc-file:hover { background: #0b0d12; color: #e9e9e4; }
+
+/* holding the hero's star: a ring fills round it over three seconds */
+.hold-ring {
+  background: conic-gradient(var(--accent) var(--hold, 0%), transparent 0);
+  mask: radial-gradient(circle, transparent 62%, black 63%, black 66%, transparent 67%);
+  animation: hold-fill 3s linear forwards;
+}
+@property --hold { syntax: "<percentage>"; inherits: false; initial-value: 0%; }
+@keyframes hold-fill { to { --hold: 100%; } }
+
+/* ── the sound switch in the header: bars that dance while the music plays ── */
+.sound-toggle i {
+  display: block;
+  width: 2px;
+  height: 100%;
+  border-radius: 2px;
+  background: currentColor;
+  transform: scaleY(0.22);
+  transform-origin: bottom;
+  transition: transform 300ms ease;
+}
+.sound-toggle[data-on] i { animation: sound-bar 1100ms ease-in-out infinite alternate; }
+.sound-toggle[data-on] i:nth-child(1) { animation-delay: -300ms; }
+.sound-toggle[data-on] i:nth-child(2) { animation-delay: -800ms; animation-duration: 900ms; }
+.sound-toggle[data-on] i:nth-child(3) { animation-delay: -500ms; animation-duration: 1300ms; }
+.sound-toggle[data-on] i:nth-child(4) { animation-delay: -100ms; animation-duration: 1000ms; }
+@keyframes sound-bar { from { transform: scaleY(0.25); } to { transform: scaleY(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .sound-toggle[data-on] i { animation: none; transform: scaleY(0.7); }
+}
+
+
+/* ── the case study opening out of the planet's light, after a dive ── */
+.dive-open {
+  background: radial-gradient(
+    circle at 50% 50%,
+    color-mix(in oklab, var(--tint) 35%, white) 0%,
+    var(--tint) 28%,
+    color-mix(in oklab, var(--tint) 30%, var(--bg)) 62%,
+    var(--bg) 100%
+  );
+  transform: scale(1.7);
+  animation: dive-open 1000ms cubic-bezier(0.2, 0.6, 0.3, 1) forwards;
+}
+@keyframes dive-open {
+  0% { opacity: 1; transform: scale(1.7); }
+  100% { opacity: 0; transform: scale(3); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dive-open { animation-duration: 1ms; }
+}
+
+/* ── reduced motion, everywhere ─────────────────────────────────────────────
+   The rules above handle the named effects one by one; this is the net under
+   them. Any CSS animation left (Tailwind's ping and pulse, a blinking caret,
+   the intro's pieces) plays once, instantly, so it lands on its end state
+   rather than looping. Transitions stay: they answer the visitor's own
+   hover and focus, and are short. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* the server's guess at Capabilities (the grid), held invisible on screens
+   that will fly it instead, until the page runs and swaps it (capabilities.tsx).
+   A browser that will never fly (reduced motion) keeps the grid as it is. */
+@media (min-width: 1024px) and (min-height: 700px) and (prefers-reduced-motion: no-preference) {
+  [data-provisional] { visibility: hidden; }
+}
+
+/* Reveal's eager form: the same rise, in CSS, so it plays from the HTML */
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(var(--rise, 32px)); }
+}
+.rise-in { animation: rise-in 0.7s cubic-bezier(0.21, 0.6, 0.35, 1) both; }
+
+/* a capability's tiles: two even rows, unless the card is too narrow for
+   them to hold a name (the smallest phones), where they wrap as they fit */
+.cap-tiles { grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); }
+@media (max-width: 419px) {
+  .cap-tiles { grid-template-columns: repeat(auto-fill, minmax(4.25rem, 1fr)); }
+}
+
+/* the assistant's launcher, tucked half off the edge while something
+   pressable sits under its corner (assistant.tsx) */
+.as-launcher { transition: transform 0.35s cubic-bezier(0.2, 0.7, 0.2, 1), opacity 0.35s ease; }
+.as-launcher[data-tucked] { transform: translateX(55%); opacity: 0.6; }
+.as-launcher[data-tucked]:hover,
+.as-launcher[data-tucked]:focus-within { transform: none; opacity: 1; }

@@ -82,7 +82,7 @@ export type PlanetKind = "desert" | "giant" | "ice";
 
 /** Light from the upper left, a little toward the viewer. */
 const L = (() => {
-  const v = [-0.62, -0.48, 0.62];
+  const v = [-0.78, -0.42, 0.42];
   const m = Math.hypot(v[0], v[1], v[2]);
   return v.map((c) => c / m) as [number, number, number];
 })();
@@ -108,28 +108,22 @@ function surface(kind: PlanetKind, nx: number, ny: number, nz: number): RGB {
     return [lerp(col[0], 236, cap), lerp(col[1], 232, cap), lerp(col[2], 226, cap)];
   }
   if (kind === "giant") {
-    // Jupiter-like: a handful of broad belts, their edges torn by turbulence
-    // and smeared along the direction of spin, warm creams over browns
+    // Saturn-like, since it wears the rings: soft pale-gold belts, low
+    // contrast, gently smeared along the spin, no great storm
     const warp = fbm(nx * 2.2, ny * 2.2, nz * 2.2, 21, 5);
-    const lat = ny + (warp - 0.5) * 0.2;
-    const band = Math.sin(lat * 11) * 0.5 + 0.5;
-    const swirl = fbm(nx * 6 + warp * 2.4, ny * 15, nz * 6 + warp * 2.4, 23, 5);
-    let col = ramp(
+    const lat = ny + (warp - 0.5) * 0.08;
+    const band = Math.sin(lat * 14) * 0.5 + 0.5;
+    const swirl = fbm(nx * 4 + warp, ny * 22, nz * 4 + warp, 23, 4);
+    return ramp(
       [
-        [0.0, [86, 54, 38]],
-        [0.35, [146, 100, 70]],
-        [0.55, [200, 164, 126]],
-        [0.75, [228, 210, 184]],
-        [1.0, [244, 236, 222]],
+        [0.0, [150, 122, 82]],
+        [0.35, [190, 164, 116]],
+        [0.6, [218, 198, 152]],
+        [0.8, [232, 218, 180]],
+        [1.0, [242, 232, 204]],
       ],
-      band * 0.45 + swirl * 0.55,
+      band * 0.55 + swirl * 0.45,
     );
-    // the great storm in the southern belt
-    const sx = nx - 0.28;
-    const sy = ny - 0.3;
-    const storm = Math.max(0, 1 - Math.hypot(sx * 3.4, sy * 7));
-    if (storm > 0) col = [lerp(col[0], 196, storm * 0.85), lerp(col[1], 104, storm * 0.85), lerp(col[2], 76, storm * 0.85)];
-    return col;
   }
   // ice: pale, cracked, with a thin haze
   const base = fbm(nx * 2, ny * 2, nz * 2, 41, 5);
@@ -205,9 +199,10 @@ export function* paintRing(size: number): Generator<void, HTMLCanvasElement> {
       const bands = fbm(t * 26, 0.5, 0.5, 61, 3);
       const gap = t > 0.62 && t < 0.67 ? 0.1 : 1;
       const a = Math.pow(bands, 1.4) * gap * Math.sin(t * Math.PI) * 0.9;
-      d[i] = 214;
-      d[i + 1] = 200;
-      d[i + 2] = 232;
+      // Saturn's rings: dusty ice, warm grey-beige
+      d[i] = 222;
+      d[i + 1] = 206;
+      d[i + 2] = 178;
       d[i + 3] = a * 255;
     }
     if (y % 24 === 23) yield;

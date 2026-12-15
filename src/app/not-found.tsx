@@ -18,21 +18,21 @@ export default function NotFound() {
       <h1 className="mt-10 font-sans text-[clamp(2.2rem,5vw,3.5rem)] font-semibold tracking-[-0.04em]">
         Lost in <span className="text-accent">space.</span>
       </h1>
-      <p className="mt-4 max-w-md text-[17px] leading-relaxed text-muted">
+      <p className="mt-4 max-w-md text-lead leading-relaxed text-muted">
         This page drifted out of orbit, or never existed. The work is still where you left it.
       </p>
 
       <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
         <Link
           href="/"
-          className="group inline-flex items-center gap-2 rounded-full bg-fg px-6 py-3.5 text-sm font-medium text-bg transition-opacity hover:opacity-90"
+          className="btn btn-solid btn-lg group"
         >
           <ArrowLeft aria-hidden className="size-4 transition-transform" />
           Back to home
         </Link>
         <Link
           href="/#work"
-          className="inline-flex items-center gap-2 rounded-full border border-line bg-bg/75 px-6 py-3.5 text-sm font-medium text-fg/90 transition-colors hover:border-accent hover:text-accent"
+          className="btn btn-ghost btn-lg"
         >
           <LayoutGrid aria-hidden className="size-4" />
           Browse the work

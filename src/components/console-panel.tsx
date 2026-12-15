@@ -132,7 +132,7 @@ export function ConsolePanel({
             animate={{ y: 0, scale: 1, opacity: 1 }}
             exit={{ y: 40, scale: 0.98, opacity: 0 }}
             transition={{ duration: 0.25, ease: [0.21, 0.6, 0.35, 1] }}
-            className={`relative flex w-full flex-col overflow-hidden rounded-xl border bg-[#05080c] ${size}`}
+            className={`relative flex w-full flex-col overflow-hidden rounded-xl border bg-surface-1 ${size}`}
             style={{
               borderColor: "color-mix(in oklab, var(--accent) 22%, transparent)",
               boxShadow:
@@ -167,7 +167,7 @@ export function ConsolePanel({
                 />
                 <p className="font-sans text-xs uppercase tracking-[0.18em] text-accent">{title}</p>
                 {sub && (
-                  <p className="ml-auto hidden font-sans text-[11px] uppercase tracking-widest text-muted/70 sm:block">
+                  <p className="ml-auto hidden font-sans text-label uppercase tracking-widest text-muted/90 sm:block">
                     {sub}
                   </p>
                 )}
@@ -179,7 +179,7 @@ export function ConsolePanel({
                 </span>
                 <button
                   onClick={onClose}
-                  className="ml-auto rounded-md border border-line px-1.5 py-px font-sans text-[11px] uppercase tracking-widest text-muted transition-colors hover:border-accent/60 hover:text-accent sm:ml-0"
+                  className="ml-auto rounded-md border border-line px-1.5 py-px font-sans text-label uppercase tracking-widest text-muted transition-colors hover:border-accent/60 hover:text-accent sm:ml-0"
                   aria-label={`Close ${label.toLowerCase()}`}
                 >
                   esc

@@ -4,6 +4,7 @@ import { forwardRef, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   ArrowDown,
+  AudioLines,
   Briefcase,
   ChevronDown,
   Compass,
@@ -23,6 +24,9 @@ import { Composer, type ComposerHandle } from "./composer";
 import { AssistantMessage, UserMessage, type Act } from "./message";
 import { Welcome, type Mission } from "./welcome";
 import type { ChatMessage, Mode } from "./use-chat";
+import { SystemGlobe } from "./system-globe";
+import { VoiceMode } from "./voice-mode";
+import { parseReply } from "@/lib/assistant/protocol";
 
 /* The console: a header that says honestly who is answering, the
    conversation (or the welcome screen before there is one), and the
@@ -63,6 +67,8 @@ type Props = {
   onTour: () => void;
   onHide: () => void;
   onClose: () => void;
+  /** a spoken conversation is on (or off): the panel's own read-aloud waits */
+  onTalking?: (on: boolean) => void;
 };
 
 export const Panel = forwardRef<ComposerHandle, Props>(function Panel(p, composerRef) {
@@ -75,10 +81,40 @@ export const Panel = forwardRef<ComposerHandle, Props>(function Panel(p, compose
   useEffect(() => {
     if (!p.focusOnOpen) sectionRef.current?.focus({ preventScroll: true });
   }, [p.focusOnOpen]);
+
+  // The page doesn't resize for a phone's keyboard (interactiveWidget is
+  // resizes-visual, so the pinned sections keep their height); the panel
+  // does, by following the part of the screen the keyboard leaves visible,
+  // which keeps the composer just above the keys.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    const el = sectionRef.current;
+    if (!vv || !el) return;
+    const apply = () => {
+      el.style.setProperty("--vvh", `${vv.height}px`);
+      el.style.setProperty("--vvt", `${vv.offsetTop}px`);
+    };
+    apply();
+    vv.addEventListener("resize", apply);
+    vv.addEventListener("scroll", apply);
+    return () => {
+      vv.removeEventListener("resize", apply);
+      vv.removeEventListener("scroll", apply);
+    };
+  }, []);
   const [atBottom, setAtBottom] = useState(true);
   const [menu, setMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const [talking, setTalking] = useState(false);
+  const { onTalking } = p;
+  const talk = (on: boolean) => {
+    setTalking(on);
+    onTalking?.(on);
+  };
+  // closing the panel mid-call ends the call
+  useEffect(() => () => onTalking?.(false), [onTalking]);
   const lastQuestion = [...p.messages].reverse().find((m) => m.role === "user")?.content ?? "";
+  const lastReply = [...p.messages].reverse().find((m) => m.role === "assistant");
 
   // stay pinned to the newest line while it streams and its cards grow in,
   // unless the visitor has scrolled up to reread something; asking again
@@ -189,26 +225,36 @@ export const Panel = forwardRef<ComposerHandle, Props>(function Panel(p, compose
       animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
       exit={reduced ? undefined : p.expanded ? { opacity: 0, x: 40, transition: { duration: 0.18 } } : { opacity: 0, y: 16, scale: 0.97, transition: { duration: 0.18 } }}
       transition={{ type: "spring", stiffness: 380, damping: 34 }}
-      className={`as-shell pointer-events-auto fixed inset-0 flex h-[100dvh] origin-bottom-right flex-col outline-none ${
+      className={`as-shell pointer-events-auto fixed inset-0 top-[var(--vvt,0px)] flex h-[var(--vvh,100dvh)] origin-bottom-right flex-col outline-none ${
         p.expanded
           ? "sm:inset-y-0 sm:left-auto sm:right-0 sm:w-[min(30rem,100vw)] sm:rounded-none sm:border-y-0 sm:border-r-0"
           : "sm:relative sm:inset-auto sm:h-[min(41rem,calc(100dvh-8rem))] sm:w-[26.5rem]"
       }`}
     >
       {/* header */}
-      <header className="relative z-30 flex items-center gap-3 border-b border-white/[0.06] px-3.5 py-3">
+      <header className="relative z-30 flex items-center gap-3 border-b border-line-soft px-3.5 py-3">
         {/* the one Nova on screen while the panel is open */}
         <span className="block size-11 shrink-0">
           <Nova mood={p.mood} />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[15px] font-semibold tracking-tight text-fg">{NAME}</p>
-          <p className={`whitespace-nowrap text-[11px] ${status.tone}`} aria-live="polite">
+          <p className="truncate text-body font-semibold tracking-tight text-fg">{NAME}</p>
+          <p className={`whitespace-nowrap text-label ${status.tone}`} aria-live="polite">
             {status.text}
           </p>
         </div>
         {/* right-aligned, so "new conversation" appearing on the left moves nothing */}
         <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => talk(!talking)}
+            aria-pressed={talking}
+            aria-label={talking ? "End voice conversation" : "Talk to the assistant"}
+            title={talking ? "End voice conversation" : "Talk (voice mode)"}
+            className={`as-icon-btn ${talking ? "!bg-accent/15 !text-accent" : ""}`}
+          >
+            <AudioLines className="size-4" />
+          </button>
           {p.messages.length > 0 && (
             <button type="button" onClick={p.onReset} aria-label="New conversation" title="New conversation" className="as-icon-btn">
               <SquarePen className="size-4" />
@@ -242,7 +288,7 @@ export const Panel = forwardRef<ComposerHandle, Props>(function Panel(p, compose
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -4, scale: 0.98 }}
                   transition={{ duration: 0.16 }}
-                  className="absolute right-0 top-10 z-20 w-56 origin-top-right rounded-xl border border-white/10 bg-[#0a0f1d] p-1 shadow-2xl"
+                  className="absolute right-0 top-10 z-20 w-56 origin-top-right rounded-xl border border-line bg-surface-2 p-1 shadow-2xl"
                 >
                   {menuItems.map((m) => (
                     <button
@@ -253,7 +299,7 @@ export const Panel = forwardRef<ComposerHandle, Props>(function Panel(p, compose
                         setMenu(false);
                         m.run();
                       }}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-fg/85 transition-colors hover:bg-white/[0.06] hover:text-fg"
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-note text-fg/85 transition-colors hover:bg-white/[0.06] hover:text-fg"
                     >
                       <m.Icon className="size-3.5 text-muted" />
                       {m.label}
@@ -269,6 +315,14 @@ export const Panel = forwardRef<ComposerHandle, Props>(function Panel(p, compose
           </button>
         </div>
       </header>
+
+      {/* what the answer draws on, lit up as it comes */}
+      {hasThread && (
+        <SystemGlobe
+          busy={p.busy}
+          cited={lastReply ? parseReply(lastReply.content).projects : []}
+        />
+      )}
 
       {/* conversation */}
       <div
@@ -286,7 +340,7 @@ export const Panel = forwardRef<ComposerHandle, Props>(function Panel(p, compose
         className="relative z-10 flex-1 overflow-y-auto overscroll-contain"
       >
         {p.messages.length === 0 ? (
-          <Welcome page={p.page} section={p.section} onMission={p.onMission} onAsk={p.onSend} />
+          <Welcome page={p.page} section={p.section} onMission={p.onMission} onAsk={p.onSend} onTalk={() => talk(true)} />
         ) : (
           <div ref={threadRef} className={`mx-auto space-y-5 px-4 py-5 ${p.expanded ? "max-w-[38rem]" : ""}`}>
             {p.messages.map((m, i) =>
@@ -318,16 +372,25 @@ export const Panel = forwardRef<ComposerHandle, Props>(function Panel(p, compose
               pinned.current = true;
               listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
             }}
-            className="absolute bottom-[6.5rem] left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/10 bg-[#0a0f1d]/95 px-3 py-1.5 text-[11px] text-fg/85 shadow-xl"
+            className="absolute bottom-[6.5rem] left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full border border-line bg-surface-2/95 px-3 py-1.5 text-label text-fg/85 shadow-xl"
           >
             <ArrowDown className="size-3" /> Latest
           </motion.button>
         )}
       </AnimatePresence>
 
-      <div className="relative z-10 border-t border-white/[0.06] pb-[env(safe-area-inset-bottom)]">
+      <div className="relative z-10 border-t border-line-soft pb-[env(safe-area-inset-bottom)]">
         <Composer ref={composerRef} busy={p.busy} onSend={p.onSend} onStop={p.onStop} autoFocus={p.focusOnOpen} />
       </div>
+
+      {/* the spoken conversation, over the thread and below the header */}
+      <AnimatePresence>
+        {talking && (
+          <div className="absolute inset-x-0 bottom-0 top-[4.25rem] z-40">
+            <VoiceMode messages={p.messages} busy={p.busy} onSend={p.onSend} onStop={p.onStop} onClose={() => talk(false)} />
+          </div>
+        )}
+      </AnimatePresence>
     </motion.section>
   );
 });

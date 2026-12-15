@@ -3,11 +3,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useInView } from "framer-motion";
 
-const CHARSET = "!<>-_\\/[]{}—=+*^?#_010101";
+/* letters only, in the case of the letter they stand in for: the text
+   resolves out of other letters, a clean decode rather than a glitch of
+   symbols */
+const UPPER = "ABCDEFGHKMNPRSTUVXZ";
+const LOWER = "abcdeghkmnoprsuvxz";
+const stand = (c: string) => {
+  const set = c >= "A" && c <= "Z" ? UPPER : c >= "a" && c <= "z" ? LOWER : c >= "0" && c <= "9" ? "0123456789" : null;
+  return set ? set[Math.floor(Math.random() * set.length)] : c;
+};
 
-/** a fixed run of symbols the length of the text, spaces kept */
+/** a fixed run of letters the length of the text, case and spaces kept, so
+ *  the server render and the first client render agree */
 const maskOf = (text: string) =>
-  [...text].map((c, i) => (c === " " ? " " : CHARSET[(i * 7 + 3) % CHARSET.length])).join("");
+  [...text]
+    .map((c, i) => {
+      const set = c >= "A" && c <= "Z" ? UPPER : c >= "a" && c <= "z" ? LOWER : null;
+      return set ? set[(i * 7 + 3) % set.length] : c;
+    })
+    .join("");
 
 export function ScrambleText({
   text,
@@ -50,6 +64,12 @@ export function ScrambleText({
   const run = useCallback(
     (mode: "decode" | "ripple" = "decode") => {
       cancelAnimationFrame(rafRef.current);
+      // asked for less motion: the text simply appears, already decoded
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        setBegun(true);
+        setDisplay(text);
+        return;
+      }
       const start = performance.now();
       const BAND = 3;
       const step = (now: number) => {
@@ -63,7 +83,7 @@ export function ScrambleText({
         for (let i = 0; i < text.length; i++) {
           const c = text[i];
           const scrambled = mode === "ripple" ? i >= head && i < head + BAND : i >= resolved;
-          out += !scrambled || c === " " ? c : CHARSET[Math.floor(Math.random() * CHARSET.length)];
+          out += !scrambled ? c : stand(c);
         }
         setDisplay(out);
         if (p < 1) rafRef.current = requestAnimationFrame(step);

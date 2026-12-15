@@ -22,12 +22,12 @@ export function SectionHeading({
     <Reveal>
       <div className="mb-8 grid gap-6 sm:mb-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] lg:items-end">
         <div>
-          <p className="flex items-center gap-3 font-sans text-[11px] uppercase tracking-[0.22em]">
+          <p className="eyebrow flex items-center gap-3">
             <span className="text-accent">{index}</span>
             <span aria-hidden className="h-px w-8 bg-accent/50" />
-            <span className="sr-only">{label}</span>
+            <span>{label}</span>
           </p>
-          <h2 className="mt-3 font-sans text-[clamp(2rem,4.4vw,3.4rem)] font-semibold leading-[1.05] tracking-[-0.035em]">
+          <h2 className="h-section mt-3">
             <SplitReveal text={title} />
             {accent && (
               <>
@@ -41,7 +41,7 @@ export function SectionHeading({
             )}
           </h2>
         </div>
-        {hint && <p className="text-[15px] leading-relaxed text-muted lg:text-right">{hint}</p>}
+        {hint && <p className="text-body leading-relaxed text-muted lg:text-right">{hint}</p>}
       </div>
     </Reveal>
   );

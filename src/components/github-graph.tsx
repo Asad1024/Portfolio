@@ -75,7 +75,7 @@ export async function GithubGraph() {
     <div className="mt-20 overflow-hidden rounded-3xl border border-line bg-[rgba(11,13,20,0.85)]">
       <div className="flex flex-wrap items-end justify-between gap-6 border-b border-line p-6 sm:p-8">
         <div>
-          <p className="font-sans text-[11px] uppercase tracking-[0.22em] text-muted">GitHub activity · {year}</p>
+          <p className="eyebrow text-muted">GitHub activity · {year}</p>
           <p className="mt-2 font-sans text-4xl font-semibold tracking-tight text-fg">
             {data.total.toLocaleString()}{" "}
             <span className="text-accent">contributions</span>
@@ -89,14 +89,14 @@ export async function GithubGraph() {
             <div key={k}>
               <dt className="sr-only">{k}</dt>
               <dd className="text-xl font-semibold tracking-tight text-fg">{v}</dd>
-              <dd className="font-sans text-[11px] text-muted">{k}</dd>
+              <dd className="font-sans text-label text-muted">{k}</dd>
             </div>
           ))}
           <a
             href={contact.github}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1.5 self-center rounded-full border border-line px-4 py-2 font-sans text-xs text-muted transition-colors hover:border-accent hover:text-accent"
+            className="btn btn-ghost btn-sm self-center"
           >
             @{login} <ArrowUpRight aria-hidden className="size-3.5" />
           </a>
@@ -111,7 +111,7 @@ export async function GithubGraph() {
           <div className="flex gap-2">
             <div
               aria-hidden
-              className="grid shrink-0 grid-rows-[1rem_repeat(7,minmax(0,1fr))] gap-[3px] font-sans text-[10px] text-muted/80"
+              className="grid shrink-0 grid-rows-[1rem_repeat(7,minmax(0,1fr))] gap-[3px] font-sans text-micro text-muted/90"
             >
               {["", "", "Mon", "", "Wed", "", "Fri", ""].map((d, i) => (
                 <span key={i} className="flex items-center">
@@ -126,7 +126,7 @@ export async function GithubGraph() {
             >
               {weeks.map((week, wi) => (
                 <div key={wi} className="grid grid-rows-[1rem_repeat(7,minmax(0,1fr))] gap-[3px]">
-                  <span aria-hidden className="h-4 overflow-visible whitespace-nowrap font-sans text-[10px] text-muted/80">
+                  <span aria-hidden className="h-4 overflow-visible whitespace-nowrap font-sans text-micro text-muted/90">
                     {monthAt[wi]}
                   </span>
                   {week.map((day, di) =>
@@ -146,7 +146,7 @@ export async function GithubGraph() {
             </div>
           </div>
 
-          <div className="mt-4 flex items-center justify-end gap-1.5 font-sans text-[10px] text-muted/80">
+          <div className="mt-4 flex items-center justify-end gap-1.5 font-sans text-micro text-muted/90">
             <span>Less</span>
             {LEVEL_CLASS.map((c, i) => (
               <span key={i} className={`size-[11px] rounded-[2px] ${c}`} />

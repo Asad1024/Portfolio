@@ -16,6 +16,8 @@ export function MatrixRain() {
 
   useEffect(() => {
     const onRun = () => {
+      // a full screen of falling glyphs is exactly what reduced motion is for
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       setFading(false);
       setActive(true);
     };

@@ -3,14 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion, useSpring, useTransform } from "framer-motion";
 import { X } from "lucide-react";
-import { Nova } from "./nova";
 
 /* ── the guide layer ────────────────────────────────────────────────────────
    What makes the assistant part of the page rather than a box in its corner.
    When it shows the visitor something (the tour, or a "take me there" in a
-   reply), Nova leaves the corner and flies to it: the sky dims around the
-   section being shown, the whole of it that's on screen is framed in lock-on
-   brackets, and Nova sits in the frame's corner with a line about it.
+   reply), the sky dims around the section being shown, the whole of it
+   that's on screen is framed in lock-on brackets, and a card sits in the
+   frame's corner with a line about it. Nova itself stays in its corner.
 
    The frame follows its section as the page scrolls, so it stays on it
    through the glide and through the visitor's own scrolling. Nothing here
@@ -193,7 +192,7 @@ export function GuideLayer({ stop, onClose }: { stop: GuideStop | null; onClose:
 
           {/* the lock-on frame */}
           <motion.div
-            className="absolute left-0 top-0 rounded-[16px]"
+            className="absolute left-0 top-0 rounded-2xl"
             style={{ x: fx, y: fy, width: fw, height: fh }}
           >
             <span className="as-beam" />
@@ -202,7 +201,7 @@ export function GuideLayer({ stop, onClose }: { stop: GuideStop | null; onClose:
             ))}
           </motion.div>
 
-          {/* Nova and its card, flying from stop to stop */}
+          {/* the guide's card, moving from stop to stop (Nova stays in its corner) */}
           <motion.div
             className="pointer-events-auto absolute left-0 top-0"
             style={{ x: cx, y: cy, width: mobile ? view.w - 24 : CARD_W }}
@@ -213,12 +212,9 @@ export function GuideLayer({ stop, onClose }: { stop: GuideStop | null; onClose:
             role="dialog"
             aria-label={`Asad's Assistant: ${stop.title}`}
           >
-            <span className="absolute -top-6 left-3 z-10 block size-12">
-              <Nova mood="speaking" />
-            </span>
             <div ref={card} className="as-shell relative !rounded-2xl !border px-4 pb-4 pt-3.5">
-              <div className="relative flex items-center justify-between gap-3 pl-12">
-                <p className="text-[11px] text-muted">
+              <div className="relative flex items-center justify-between gap-3">
+                <p className="text-label text-muted">
                   {stop.kicker}
                   {stop.step && (
                     <span className="tabular-nums">
@@ -240,8 +236,8 @@ export function GuideLayer({ stop, onClose }: { stop: GuideStop | null; onClose:
                   exit={reduced ? undefined : { opacity: 0, y: -3 }}
                   transition={{ duration: 0.16 }}
                 >
-                  <p className="mt-2.5 text-[15px] font-semibold tracking-tight text-fg">{stop.title}</p>
-                  <p className="mt-1 text-[13px] leading-relaxed text-fg/75">{stop.text}</p>
+                  <p className="mt-2.5 text-body font-semibold tracking-tight text-fg">{stop.title}</p>
+                  <p className="mt-1 text-note leading-relaxed text-fg/75">{stop.text}</p>
                 </motion.div>
               </AnimatePresence>
               {stop.step && (
@@ -269,7 +265,7 @@ export function GuideLayer({ stop, onClose }: { stop: GuideStop | null; onClose:
                       key={a.label}
                       type="button"
                       onClick={a.run}
-                      className="ml-auto text-[12px] text-muted transition-colors hover:text-accent"
+                      className="ml-auto text-xs text-muted transition-colors hover:text-accent"
                     >
                       {a.label}
                     </button>

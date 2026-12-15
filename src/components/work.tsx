@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowRight, ChevronDown, ChevronUp } from "lucide-react";
 import { projects, showcase } from "@/lib/data";
+import { TINT } from "@/lib/tints";
 import { Reveal } from "./reveal";
 import { SectionHeading } from "./section-heading";
 import { ProjectVisual } from "./work-preview";
@@ -21,23 +22,6 @@ import { TechIcon } from "./tech-icon";
 
    It is one screen tall and never takes over the page's scroll. */
 
-/** Each project's own light, taken from its interface. */
-const TINT: Record<string, string> = {
-  "video-funnels": "#e879f9",
-  leadgen: "#14b8a6",
-  "matching-app": "#fb7185",
-  "avatar-studio": "#c084fc",
-  ghertak: "#328fb8",
-  insyncx: "#a78bfa",
-  "outbound-copilot": "#fb923c",
-  sparkcue: "#38bdf8",
-  "voice-agents": "#a3e635",
-  "booking-platform": "#818cf8",
-  "sales-crm": "#f43f5e",
-  siteharvest: "#3b82f6",
-  codevault: "#22c55e",
-  mailforge: "#f59e0b",
-};
 
 /** the showcase first, then the rest, those with real screenshots ahead */
 const all = [
@@ -113,13 +97,13 @@ export function Work() {
         <Reveal>
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,19rem)] lg:gap-8">
             {/* the stage */}
-            <div className="sw-panel relative overflow-hidden rounded-[1.25rem] border border-white/10">
+            <div className="sw-panel relative overflow-hidden rounded-2xl border border-line">
               {/* the screen, edge to edge at the screenshot's own proportions;
                   each project wipes in over the last behind a line of light */}
               <div
                 onPointerEnter={onEnter}
                 onPointerMove={onMove}
-                className="sw-stage relative overflow-hidden bg-[#05070d]"
+                className="sw-stage relative overflow-hidden bg-surface-1"
                 style={{ aspectRatio: ratio }}
               >
                 {prev !== null && (
@@ -152,7 +136,7 @@ export function Work() {
                 )}
                 <span ref={glare} aria-hidden className="sw-glare pointer-events-none absolute left-0 top-0" />
                 {p.link && (
-                  <span className="absolute left-4 top-4 flex items-center gap-1.5 rounded-full border border-white/15 bg-black/75 px-2.5 py-1 font-sans text-[10px] text-white/90">
+                  <span className="absolute left-4 top-4 flex items-center gap-1.5 rounded-full border border-line-strong bg-black/75 px-2.5 py-1 font-sans text-micro text-white/90">
                     <span className="size-1.5 animate-pulse rounded-full bg-[var(--tint)] shadow-[0_0_8px_var(--tint)]" />
                     live
                   </span>
@@ -160,7 +144,7 @@ export function Work() {
               </div>
 
               {/* the story of the project on stage */}
-              <div className="relative border-t border-white/[0.07] bg-black/20 px-5 py-5 sm:px-8 sm:py-6">
+              <div className="relative border-t border-line-soft bg-black/20 px-5 py-5 sm:px-8 sm:py-6">
                 <AnimatePresence mode="wait" initial={false}>
                   <motion.div
                     key={p.slug}
@@ -171,17 +155,17 @@ export function Work() {
                     className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between md:gap-8"
                   >
                     <div className="min-w-0">
-                      <p className="font-sans text-[10.5px] uppercase tracking-[0.2em] text-muted">
+                      <p className="eyebrow text-muted">
                         <span className="text-[var(--tint)]">{String(active + 1).padStart(2, "0")}</span>
-                        <span className="text-muted/60"> / {String(all.length).padStart(2, "0")}</span>
+                        <span className="text-muted/90"> / {String(all.length).padStart(2, "0")}</span>
                         {"  ·  "}
                         {[p.company, p.year].filter(Boolean).join(" · ")}
                       </p>
                       <h3 className="mt-1.5 font-sans text-2xl font-semibold tracking-[-0.03em] sm:text-3xl">{p.title}</h3>
-                      <p className="mt-1.5 max-w-lg text-[14.5px] leading-relaxed text-fg/65">{p.tagline}</p>
+                      <p className="mt-1.5 max-w-lg text-body leading-relaxed text-fg/65">{p.tagline}</p>
                       <ul className="mt-3.5 flex flex-wrap gap-1.5">
                         {p.keyStack.slice(0, 4).map((s) => (
-                          <li key={s} className="flex items-center gap-1.5 rounded-full border border-white/10 bg-black/30 px-2.5 py-1 text-[11.5px] text-fg/80">
+                          <li key={s} className="flex items-center gap-1.5 rounded-full border border-line bg-black/30 px-2.5 py-1 text-xs text-fg/80">
                             <TechIcon name={s} size={12} />
                             {s}
                           </li>
@@ -194,13 +178,13 @@ export function Work() {
                           <div key={o.label} className="max-w-[8.5rem] md:text-right">
                             <dt className="sr-only">{o.label}</dt>
                             <dd className="sw-num font-sans text-2xl font-semibold leading-none tracking-tight sm:text-3xl">{o.value}</dd>
-                            <dd className="mt-1.5 text-[11.5px] leading-snug text-muted">{o.label}</dd>
+                            <dd className="mt-1.5 text-xs leading-snug text-muted">{o.label}</dd>
                           </div>
                         ))}
                       </dl>
                       <Link
                         href={`/work/${p.slug}`}
-                        className="group flex shrink-0 items-center gap-2 rounded-full bg-fg px-4 py-2 text-[13px] font-medium text-bg transition-colors hover:bg-[var(--tint)]"
+                        className="btn btn-solid btn-sm group shrink-0"
                       >
                         Case study
                         <ArrowRight aria-hidden className="size-3.5 transition-transform" />
@@ -232,19 +216,19 @@ export function Work() {
                           aria-current={on || undefined}
                           style={{ ["--c" as string]: c }}
                           className={`group relative flex h-full w-full items-center gap-3 overflow-hidden rounded-2xl border px-4 py-3 text-left transition-colors duration-500 lg:py-0 ${
-                            on ? "border-white/12 bg-white/[0.05]" : "border-transparent hover:bg-white/[0.03]"
+                            on ? "border-line bg-white/[0.05]" : "border-transparent hover:bg-white/[0.03]"
                           }`}
                         >
-                          <span className={`font-sans text-[11px] tabular-nums transition-colors ${on ? "text-[var(--c)]" : "text-muted/60"}`}>
+                          <span className={`font-sans text-label tabular-nums transition-colors ${on ? "text-[var(--c)]" : "text-muted/90"}`}>
                             {String(i + 1).padStart(2, "0")}
                           </span>
                           <span className="min-w-0 flex-1">
                             <span
-                              className={`block truncate text-[14.5px] font-medium transition-colors ${on ? "text-fg" : "text-fg/55 group-hover:text-fg/85"}`}
+                              className={`block truncate text-body font-medium transition-colors ${on ? "text-fg" : "text-fg/55 group-hover:text-fg/85"}`}
                             >
                               {q.title}
                             </span>
-                            <span className="hidden truncate text-[11.5px] text-muted lg:block">
+                            <span className="hidden truncate text-xs text-muted lg:block">
                               {[q.company, q.year].filter(Boolean).join(" · ")}
                             </span>
                           </span>
@@ -267,7 +251,7 @@ export function Work() {
                     const l = list.current;
                     if (l) l.scrollTo({ top: atEnd ? 0 : l.scrollTop + l.clientHeight * 0.8, behavior: "smooth" });
                   }}
-                  className="sw-more group mt-2 hidden h-10 shrink-0 items-center justify-center gap-2 rounded-full border border-white/10 bg-white/[0.03] font-sans text-[11px] uppercase tracking-[0.16em] text-fg/75 transition-colors hover:border-accent/50 hover:text-accent lg:flex"
+                  className="sw-more group mt-2 hidden h-10 shrink-0 items-center justify-center gap-2 rounded-full border border-line bg-white/[0.03] eyebrow text-fg/75 transition-colors hover:border-accent/50 hover:text-accent lg:flex"
                 >
                   {atEnd ? (
                     <>

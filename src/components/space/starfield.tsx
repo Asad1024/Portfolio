@@ -2,6 +2,8 @@
 
 import { useEffect, useRef } from "react";
 import { localSiderealDeg, projectZenith, toHorizontal } from "@/lib/sky";
+import { flight } from "@/lib/flight";
+import { readStore } from "@/lib/storage";
 
 /* Page-wide starfield: the real sky over Lahore, behind every section.
 
@@ -182,7 +184,7 @@ export function Starfield() {
       lc.clearRect(-layerSize, -layerSize, layerSize * 2, layerSize * 2);
 
       // the figures first, so every star sits on top of its own line
-      lc.strokeStyle = rgba(starColor, 0.075);
+      lc.strokeStyle = rgba(starColor, 0.05);
       lc.lineWidth = 0.8;
       lc.beginPath();
       for (const line of lines) {
@@ -284,7 +286,9 @@ export function Starfield() {
        would look identical, and this canvas sits over the hero's WebGL
        context. While the page scrolls every frame is drawn, so the live stars
        turn in step with the rotated sky beneath them rather than trailing it. */
-    const FRAME_MS = 33;
+    // with reduced motion nothing twinkles, so the canvas only needs to keep
+    // up with the pointer (the star labels): five frames a second will do
+    const FRAME_MS = reduced ? 200 : 33;
     /** how often, at most, the pointer is checked against the page */
     const PICK_MS = 100;
     let last = 0;
@@ -412,8 +416,14 @@ export function Starfield() {
         else if (labelAlpha <= 0.02) label = null;
       }
 
-      // the occasional streak — rare enough to feel like luck, not decoration
-      if (!reduced && Math.random() < 0.0022 && shooting.length < 2) {
+      // the occasional streak — rare enough to feel like luck, not decoration.
+      // Only in open sky, at the top of the page: further down there is
+      // always something in front (the map, a card, the portrait) and a
+      // meteor sliding behind it, or through it, reads as a glitch. Any in
+      // flight go out with it.
+      const overGround = flight.chapter === "log" || window.scrollY > h * 0.6;
+      if (overGround) shooting.length = 0;
+      if (!reduced && !overGround && Math.random() < 0.0022 && shooting.length < 2) {
         shooting.push({
           x: Math.random() * w * 0.7,
           y: Math.random() * h * 0.5,
@@ -544,7 +554,7 @@ export function Starfield() {
     const beginAfterArrival = () => {
       skyTimer = setTimeout(begin, SKY_AFTER_MS);
     };
-    if (sessionStorage.getItem("booted") === "1") begin();
+    if (readStore("session", "booted") === "1") begin();
     else window.addEventListener("boot-complete", beginAfterArrival, { once: true });
 
     import("@/lib/sky-catalog").then((mod) => {

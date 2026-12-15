@@ -21,17 +21,18 @@ const loadPanel = () => import("./panel");
 const Panel = lazy(() => loadPanel().then((m) => ({ default: m.Panel })));
 import type { ComposerHandle } from "./composer";
 import type { Act } from "./message";
+import { readStore, writeStore } from "@/lib/storage";
 
 /* ── Asad's Assistant ────────────────────────────────────────────────────────
-   The guide that lives in the corner of the sky as Nova, a small drone with a
-   visor whose eyes follow the pointer. It is three things at once:
+   The guide that lives in the corner of the sky as Nova, a small living star
+   of particles that leans toward the pointer. It is three things at once:
 
    - a console (panel.tsx): a conversation about Asad's work, answered live by
      /api/guide or, without a model, by the offline engine — with project
      cards, a contact card, a role-match score and follow-up questions;
    - a guide on the page (guide-layer.tsx): for the tour and for any "take me
-     there", Nova flies out of the corner to the section, dims the sky around
-     it and explains what to look at;
+     there", a card goes to the section, dims the sky around it and explains
+     what to look at, while Nova stays in its corner, speaking;
    - a companion: it greets a first-time visitor once, and otherwise waits
      to be asked.
 
@@ -59,7 +60,7 @@ const SHOW: Record<string, { title: string; text: string }> = {
 };
 
 const TOUR: { id: string; title: string; text: string; ask: string }[] = [
-  { id: "work", title: "Fourteen shipped products", text: "AI platforms, SaaS and desktop tools. Pick any project from the list to put it on stage.", ask: "Which project should I open first?" },
+  { id: "work", title: "Fourteen shipped products", text: "AI platforms, SaaS and desktop tools, each a world of its own. Scroll to fly from planet to planet, and land on one to open its case study.", ask: "Which project should I open first?" },
   { id: "capabilities", title: "What he builds with", text: "Grouped by what it's for — and each group links to the work that proves it.", ask: "What's his strongest area?" },
   { id: "experience", title: "Where he's shipped", text: "Three teams, Dubai to Lahore, and the products from each.", ask: "Tell me about his experience" },
   { id: "about", title: "The person behind it", text: "How Asad likes to work, and what he cares about beyond the code.", ask: "Where is Asad based?" },
@@ -68,15 +69,15 @@ const TOUR: { id: string; title: string; text: string; ask: string }[] = [
 
 function readFlag(key: string) {
   try {
-    return localStorage.getItem(key) === "1";
+    return readStore("local", key) === "1";
   } catch {
     return false;
   }
 }
 function writeFlag(key: string, on: boolean) {
   try {
-    if (on) localStorage.setItem(key, "1");
-    else localStorage.removeItem(key);
+    if (on) writeStore("local", key, "1");
+    else writeStore("local", key, null);
   } catch {}
 }
 
@@ -128,7 +129,7 @@ export function Assistant() {
     onMq();
     mq.addEventListener("change", onMq);
     const on = () => setBooted(true);
-    if (sessionStorage.getItem("booted") === "1") setBooted(true);
+    if (readStore("session", "booted") === "1") setBooted(true);
     // the console's chunk, in the first quiet moment after load
     if ("requestIdleCallback" in window) requestIdleCallback(() => void loadPanel(), { timeout: 6000 });
     else setTimeout(() => void loadPanel(), 2000);
@@ -311,12 +312,12 @@ export function Assistant() {
     if (!booted || hidden || mobile || open || touring) return;
     let greeted = false;
     try {
-      greeted = sessionStorage.getItem("kepler-greeted") === "1";
+      greeted = readStore("session", "kepler-greeted") === "1";
     } catch {}
     if (greeted) return;
     const t = setTimeout(() => {
       try {
-        sessionStorage.setItem("kepler-greeted", "1");
+        writeStore("session", "kepler-greeted", "1");
       } catch {}
       speak(
         {
@@ -410,11 +411,14 @@ export function Assistant() {
     };
   }, [reduced, open, px, py]);
 
-  /* ── reading replies aloud ── */
+  /* ── reading replies aloud ── (not during a voice conversation, which
+     speaks for itself) */
+  const [talking, setTalking] = useState(false);
   const spoken = useRef<string | null>(null);
   const lastMsg = chat.messages[chat.messages.length - 1];
   useEffect(() => {
-    if (!voice || !lastMsg || lastMsg.role !== "assistant" || lastMsg.status !== "done" || spoken.current === lastMsg.id) return;
+    if (talking && lastMsg?.role === "assistant") spoken.current = lastMsg.id;
+    if (talking || !voice || !lastMsg || lastMsg.role !== "assistant" || lastMsg.status !== "done" || spoken.current === lastMsg.id) return;
     spoken.current = lastMsg.id;
     if (!("speechSynthesis" in window)) return;
     const text = plainText(lastMsg.content).replace(/[*_`#]/g, "");
@@ -425,7 +429,7 @@ export function Assistant() {
     if (en) u.voice = en;
     window.speechSynthesis.cancel();
     window.speechSynthesis.speak(u);
-  }, [voice, lastMsg]);
+  }, [voice, lastMsg, talking]);
   useEffect(() => {
     if (!open || !voice) window.speechSynthesis?.cancel();
   }, [open, voice]);
@@ -452,6 +456,49 @@ export function Assistant() {
     writeFlag("kepler-hidden", false);
     speak({ text: "Back online. Click me any time, or press Ctrl + I." }, 3600);
   };
+
+  /* The launcher never sits over something to press. Whenever the page comes
+     to rest (and on resize), the corner under it is checked; if a link,
+     button or field is there, Nova tucks half off the edge (still a tap
+     target), and comes back once the corner is clear. */
+  const tuckRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let idle = 0;
+    const check = () => {
+      const el = tuckRef.current;
+      const btn = launcherRef.current;
+      if (!el || !btn) return;
+      // measured where it sits untucked
+      const r = btn.getBoundingClientRect();
+      const shift = el.dataset.tucked ? r.width * 0.55 : 0;
+      const x0 = r.left - shift;
+      const pts: [number, number][] = [
+        [x0 + r.width / 2, r.top + r.height / 2],
+        [x0 + 6, r.top + 6],
+        [x0 + 6, r.bottom - 6],
+        [x0 + r.width / 2, r.top + 4],
+        [x0 + r.width / 2, r.bottom - 4],
+      ];
+      const under = pts.some(([x, y]) =>
+        document
+          .elementsFromPoint(x, y)
+          .some((n) => !el.contains(n) && n.closest("a[href], button, input, textarea, select, [role=button]") && !n.closest("[aria-hidden=true]")),
+      );
+      el.toggleAttribute("data-tucked", under);
+    };
+    const later = () => {
+      window.clearTimeout(idle);
+      idle = window.setTimeout(check, 160);
+    };
+    later();
+    window.addEventListener("scroll", later, { passive: true });
+    window.addEventListener("resize", later);
+    return () => {
+      window.clearTimeout(idle);
+      window.removeEventListener("scroll", later);
+      window.removeEventListener("resize", later);
+    };
+  }, [booted, open, hidden]);
 
   if (!booted) return null;
 
@@ -550,6 +597,7 @@ export function Assistant() {
                 onToggleVoice={toggleVoice}
                 onTour={startTour}
                 onHide={hide}
+                onTalking={setTalking}
                 onClose={() => {
                   setOpen(false);
                   returnFocus();
@@ -570,7 +618,7 @@ export function Assistant() {
               className="as-shell pointer-events-auto relative w-[min(21rem,calc(100vw-2rem))] origin-bottom-right !rounded-2xl !border p-4"
             >
               <div className="relative mb-1.5 flex items-center justify-between">
-                <p className="flex items-center gap-2 font-mono text-[9.5px] uppercase tracking-[0.22em] text-accent">
+                <p className="flex items-center gap-2 eyebrow text-accent">
                   <span className="size-1.5 rounded-full bg-accent shadow-[0_0_8px_var(--accent)]" />
                   {NAME}
                 </p>
@@ -578,7 +626,7 @@ export function Assistant() {
                   <X className="size-3.5" />
                 </button>
               </div>
-              <p className="relative text-[13.5px] leading-relaxed text-fg/90">{toast.text}</p>
+              <p className="relative text-sm leading-relaxed text-fg/90">{toast.text}</p>
               {toast.actions && (
                 <div className="relative mt-3 flex flex-wrap gap-2">
                   {toast.actions.map((a, i) => (
@@ -593,20 +641,19 @@ export function Assistant() {
           )}
         </AnimatePresence>
 
-        {/* the launcher: Nova, who leaves the corner while it's guiding */}
-        {/* the floating launcher steps aside while the panel is open: Nova
-            is already in its header, and one Nova on screen is enough */}
-        <div className={`relative flex items-center gap-3 ${open ? "hidden" : ""}`}>
+        {/* the launcher: Nova, always in this corner. It steps aside only
+            while the panel is open, where Nova is already in the header */}
+        <div ref={tuckRef} className={`as-launcher relative flex items-center gap-3 ${open ? "hidden" : ""}`}>
           <AnimatePresence>
             {hover && !open && !toast && !guiding && (
               <motion.span
                 initial={{ opacity: 0, x: 8 }}
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: 6 }}
-                className="pointer-events-none hidden items-center gap-2 whitespace-nowrap rounded-full border border-white/10 bg-[#0a0f1d]/90 px-3 py-1.5 text-[12px] text-fg/90 shadow-xl sm:flex"
+                className="pointer-events-none hidden items-center gap-2 whitespace-nowrap rounded-full border border-line bg-surface-2/90 px-3 py-1.5 text-xs text-fg/90 shadow-xl sm:flex"
               >
                 Ask {NAME}
-                <kbd className="rounded border border-white/15 px-1 font-sans text-[10px] text-muted">Ctrl I</kbd>
+                <kbd className="rounded border border-line-strong px-1 font-sans text-micro text-muted">Ctrl I</kbd>
               </motion.span>
             )}
           </AnimatePresence>
@@ -616,19 +663,11 @@ export function Assistant() {
             aria-label={open ? `Close ${NAME}` : `Open ${NAME}`}
             aria-expanded={open}
             onClick={() => (open ? setOpen(false) : openChat())}
-            className="pointer-events-auto relative size-14 rounded-full sm:size-16"
-            initial={reduced ? false : { x: 160, y: 140, scale: 0.4, opacity: 0 }}
-            animate={reduced ? { opacity: guiding ? 0 : 1 } : { x: 0, y: 0, scale: guiding ? 0.3 : 1, opacity: guiding ? 0 : 1 }}
-            transition={
-              reduced
-                ? undefined
-                : {
-                    x: { type: "spring", stiffness: 55, damping: 12 },
-                    y: { type: "spring", stiffness: 55, damping: 12 },
-                    scale: { type: "spring", stiffness: 70, damping: 11 },
-                    opacity: { duration: 0.4 },
-                  }
-            }
+            className="pointer-events-auto relative size-14 rounded-full transition-transform duration-300 hover:scale-110 sm:size-16"
+            // it appears where it lives and stays there: no flight in, no bob
+            initial={reduced ? false : { scale: 0.6, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={reduced ? undefined : { scale: { type: "spring", stiffness: 160, damping: 16 }, opacity: { duration: 0.5 } }}
             onHoverStart={() => {
               setHover(true);
               void loadPanel();
@@ -636,14 +675,8 @@ export function Assistant() {
             onHoverEnd={() => setHover(false)}
             onAnimationComplete={() => (launcherRect.current = null)}
             whileTap={{ scale: 0.94 }}
-            style={{ pointerEvents: guiding ? "none" : undefined }}
           >
-            {/* a slow bob, as if hovering on its thruster: a CSS transform the
-                compositor runs, rather than a JS animation ticking every frame
-                on every page for as long as the site is open */}
-            <span className="nova-bob block size-full">
-              <Nova mood={mood} px={px} py={py} />
-            </span>
+            <Nova mood={guiding ? "speaking" : mood} px={px} py={py} />
             {/* a replying beacon while the panel is closed mid-answer */}
             {!open && chat.busy && <span className="absolute right-1 top-1 size-3 animate-ping rounded-full bg-accent motion-reduce:animate-none" />}
           </motion.button>

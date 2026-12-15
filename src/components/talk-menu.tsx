@@ -130,11 +130,11 @@ export function TalkMenu() {
             /* under the pill on desktop; on a phone, the header's full width
                less a 16px gutter each side (the pill sits left of the menu
                button there, so anchoring to it ran the panel off the edge) */
-            className="absolute right-0 top-12 w-[19rem] origin-top-right rounded-2xl border border-line bg-[#070a14]/[0.97] p-2 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.9)] max-sm:fixed max-sm:inset-x-4 max-sm:top-[4.25rem] max-sm:w-auto"
+            className="absolute right-0 top-12 w-[19rem] origin-top-right rounded-2xl border border-line bg-surface-1/[0.97] p-2 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.9)] max-sm:fixed max-sm:inset-x-4 max-sm:top-[4.25rem] max-sm:w-auto"
           >
             <div className="flex items-center gap-2.5 px-3 pb-2.5 pt-2">
               <StatusLight open={now?.open ?? true} />
-              <p className="text-[11.5px] leading-snug text-muted">
+              <p className="text-xs leading-snug text-muted">
                 {now ? (
                   <>
                     <span className="text-fg">{now.time}</span> in Lahore · {now.note}
@@ -158,8 +158,8 @@ export function TalkMenu() {
                       {o.icon}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[13.5px] font-medium text-fg">{o.label}</span>
-                      <span className="block truncate text-[11.5px] text-muted">{o.hint}</span>
+                      <span className="block text-sm font-medium text-fg">{o.label}</span>
+                      <span className="block truncate text-xs text-muted">{o.hint}</span>
                     </span>
                     <ArrowUpRight
                       aria-hidden

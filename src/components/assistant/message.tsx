@@ -35,13 +35,13 @@ export const UserMessage = memo(function UserMessage({ m }: { m: ChatMessage }) 
   const long = body.length > 280;
   return (
     <div className="flex justify-end">
-      <div className="max-w-[86%] rounded-2xl rounded-br-md border border-accent/25 bg-gradient-to-br from-cyan-400/20 to-sky-500/10 px-3.5 py-2.5 text-[13.5px] leading-relaxed text-fg shadow-[0_10px_30px_-18px_rgba(34,211,238,0.8)]">
+      <div className="max-w-[86%] rounded-2xl rounded-br-md border border-accent/25 bg-gradient-to-br from-cyan-400/20 to-sky-500/10 px-3.5 py-2.5 text-sm leading-relaxed text-fg shadow-[0_10px_30px_-18px_rgba(34,211,238,0.8)]">
         {isMatch && (
-          <p className="mb-1 font-mono text-[9.5px] uppercase tracking-[0.2em] text-accent">Role match · job description</p>
+          <p className="mb-1 eyebrow text-accent">Role match · job description</p>
         )}
         <p className="whitespace-pre-wrap break-words">{long && !more ? `${body.slice(0, 260).trimEnd()}…` : body}</p>
         {long && (
-          <button type="button" onClick={() => setMore((v) => !v)} className="mt-1 text-[11px] text-accent hover:underline">
+          <button type="button" onClick={() => setMore((v) => !v)} className="mt-1 text-label text-accent hover:underline">
             {more ? "Show less" : "Show all"}
           </button>
         )}
@@ -87,16 +87,16 @@ export const AssistantMessage = memo(function AssistantMessage({
       {r.text ? (
         <Markdown text={r.text} caret={streaming} />
       ) : streaming ? (
-        <p className="flex items-center gap-2 text-[12.5px]">
+        <p className="flex items-center gap-2 text-note">
           <span className="as-shimmer font-medium">{thinking}</span>
         </p>
       ) : m.status === "stopped" ? (
-        <p className="text-[12.5px] italic text-muted">Stopped.</p>
+        <p className="text-note italic text-muted">Stopped.</p>
       ) : null}
 
-      {settled && m.status === "stopped" && r.text && <p className="mt-1.5 text-[11px] italic text-muted">Stopped early.</p>}
+      {settled && m.status === "stopped" && r.text && <p className="mt-1.5 text-label italic text-muted">Stopped early.</p>}
       {settled && last && m.status === "error" && (
-        <p className="mt-2 flex items-center gap-2 text-[12px] text-amber-300/90">
+        <p className="mt-2 flex items-center gap-2 text-xs text-amber-300/90">
           The connection dropped mid-answer.
           <button type="button" onClick={onRegenerate} className="underline underline-offset-2 hover:text-amber-200">
             Try again
@@ -156,7 +156,7 @@ export const AssistantMessage = memo(function AssistantMessage({
               <RotateCcw className="size-3.5" />
             </button>
           )}
-          {m.source === "offline" && <span className="ml-1 font-mono text-[9.5px] uppercase tracking-[0.16em] text-muted/60">from notes</span>}
+          {m.source === "offline" && <span className="ml-1 eyebrow text-muted/90">from notes</span>}
         </div>
       )}
     </div>

@@ -10,5 +10,9 @@
    to its own backstop. The hero uses it for its 3D scene's first frame. */
 export const routeVeil = {
   navigated: false,
+  /** set by the Descent's dive (the planet's tint): the dive was the journey,
+   *  so the page opens straight out of that planet's light, with no second
+   *  flight over it */
+  dive: null as string | null,
   pending: [] as Promise<unknown>[],
 };

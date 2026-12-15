@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { BrandMark } from "./brand-mark";
 import Link from "next/link";
 import { AnimatePresence, motion, useScroll, useSpring } from "framer-motion";
 import { Magnetic } from "./magnetic";
 import { TalkMenu } from "./talk-menu";
+import { SoundToggle } from "./sound-toggle";
 import { useScrollLock } from "@/lib/use-scroll-lock";
 
 const links = [
@@ -30,34 +31,45 @@ export function Nav() {
 
   /* Which section you're actually in. The nav had no idea before — every link
      looked identical the whole way down the page, so it told you where you
-     could go but never where you were. The band is offset for the fixed
-     header, and picks the entry nearest the top when two overlap. */
+     could go but never where you were.
+
+     Read from the page on scroll rather than by an IntersectionObserver: a
+     section can be swapped for a new element after the nav mounts (the
+     flight's pinned sections are rebuilt when the mode settles), and an
+     observer left watching the old one never lights its link again. Looking
+     each id up as the page moves always finds the live one. The band runs
+     from under the fixed header to 45% of the way down the screen. */
   useEffect(() => {
     const ids = links.map((l) => l.href.split("#")[1]);
-    const sections = ids
-      .map((id) => document.getElementById(id))
-      .filter((el): el is HTMLElement => Boolean(el));
-    if (!sections.length) return;
-
-    /* Kept as a running set rather than read off each callback: a callback
-       only carries the entries that CHANGED, so a scroll that merely takes one
-       section out of the band arrives with nothing intersecting and would have
-       stranded the highlight on the section you just left. */
-    const inBand = new Set<string>();
-    const io = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) {
-          if (e.isIntersecting) inBand.add(e.target.id);
-          else inBand.delete(e.target.id);
-        }
-        // two sections share the band only at a hand-over; the later one is
-        // the one being scrolled into, so it wins
-        setActive([...ids].reverse().find((id) => inBand.has(id)) ?? null);
-      },
-      { rootMargin: "-72px 0px -55% 0px", threshold: 0 },
-    );
-    sections.forEach((el) => io.observe(el));
-    return () => io.disconnect();
+    /* sections that belong to a link without being its target: the chart of
+       every project is still Work, and the far side of the event horizon (the
+       footer included) is still Contact */
+    const PART_OF: Record<string, string> = { "all-work": "work", "other-side": "contact" };
+    const watched = [...ids, ...Object.keys(PART_OF)];
+    let raf = 0;
+    const read = () => {
+      raf = 0;
+      const top = 72;
+      const bottom = window.innerHeight * 0.45;
+      let found: string | null = null;
+      // the later section wins a hand-over: it is the one being scrolled into
+      for (const id of watched) {
+        const r = document.getElementById(id)?.getBoundingClientRect();
+        if (r && r.bottom > top && r.top < bottom) found = PART_OF[id] ?? id;
+      }
+      setActive(found);
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(read);
+    };
+    read();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
   }, []);
 
   /* The header has no panel at the top of the page and grows one as you
@@ -73,12 +85,42 @@ export function Nav() {
 
   useScrollLock(menuOpen);
 
-  // close the mobile menu on Escape
+  // The open menu is a modal: Escape closes it, focus moves into it, and Tab
+  // cycles between its links and the close button (which stays in the
+  // header, outside the menu's own element). Closing hands focus back to the
+  // button that opened it.
+  const burger = useRef<HTMLButtonElement>(null);
+  const sheet = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!menuOpen) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setMenuOpen(false);
+    const opener = burger.current;
+    const focusables = () => [
+      ...(opener ? [opener] : []),
+      ...(sheet.current?.querySelectorAll<HTMLElement>("a[href], button") ?? []),
+    ];
+    // after the sheet has mounted
+    const t = window.setTimeout(() => focusables()[1]?.focus({ preventScroll: true }), 30);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMenuOpen(false);
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const all = focusables();
+      if (!all.length) return;
+      const i = all.indexOf(document.activeElement as HTMLElement);
+      const next = e.shiftKey ? (i <= 0 ? all.length - 1 : i - 1) : i === all.length - 1 || i < 0 ? 0 : i + 1;
+      e.preventDefault();
+      all[next].focus();
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener("keydown", onKey);
+      // only if focus was still in the menu (a link that navigated moves it on)
+      const at = document.activeElement;
+      if (at === document.body || at?.closest("#mobile-menu")) opener?.focus({ preventScroll: true });
+    };
   }, [menuOpen]);
 
   return (
@@ -127,7 +169,7 @@ export function Nav() {
         <Magnetic>
           <Link href="/" className="group flex items-center gap-2" onClick={() => setMenuOpen(false)}>
             <BrandMark bare className="h-[18px] w-auto shrink-0" />
-            <span className="text-[15px] font-semibold tracking-tight text-fg">Asad Shah</span>
+            <span className="whitespace-nowrap text-body font-semibold tracking-tight text-fg max-[359px]:sr-only">Asad Shah</span>
           </Link>
         </Magnetic>
 
@@ -139,7 +181,7 @@ export function Nav() {
                 key={l.href}
                 href={l.href}
                 aria-current={on ? "true" : undefined}
-                className="group relative inline-flex items-center rounded-full px-3 py-1.5 text-[13px] transition-colors"
+                className="group relative inline-flex items-center rounded-full px-3 py-1.5 text-note transition-colors"
               >
                 <span
                   className={`transition-colors duration-300 ${
@@ -167,12 +209,15 @@ export function Nav() {
               palette is still a keystroke away (Ctrl K / ⌘K, see
               command-palette) for anyone who wants to jump straight to a page.
               The header's one action is getting in touch. */}
+          <SoundToggle />
           <TalkMenu />
 
           {/* hamburger — mobile only */}
           <button
+            ref={burger}
             aria-label={menuOpen ? "Close menu" : "Open menu"}
             aria-expanded={menuOpen}
+            aria-controls="mobile-menu"
             onClick={() => setMenuOpen((o) => !o)}
             className="flex size-9 flex-col items-center justify-center gap-[5px] rounded-full border border-line md:hidden"
           >
@@ -197,6 +242,11 @@ export function Nav() {
       <AnimatePresence>
         {menuOpen && (
           <motion.div
+            ref={sheet}
+            id="mobile-menu"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Menu"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}

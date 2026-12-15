@@ -261,7 +261,7 @@ export function Terminal() {
             className="relative flex flex-wrap items-center gap-1.5 border-t px-4 py-2.5"
             style={{ borderColor: "color-mix(in oklab, var(--accent) 16%, transparent)" }}
           >
-            <span className="mr-1 font-mono text-[11px] uppercase tracking-widest text-muted/80">
+            <span className="mr-1 font-mono text-label uppercase tracking-widest text-muted/90">
               try
             </span>
             {SUGGESTIONS.map((cmd) => (
@@ -270,7 +270,7 @@ export function Terminal() {
                 onClick={() => run(cmd)}
                 className="flex items-center gap-1.5 rounded-sm border border-accent/25 bg-accent/[0.07] px-2.5 py-1 font-mono text-xs text-accent/80 transition-colors hover:border-accent/70 hover:bg-accent/15 hover:text-accent"
               >
-                <ChevronRight aria-hidden className="size-3 text-accent/45" />
+                <ChevronRight aria-hidden className="size-3 text-accent/70" />
                 {cmd}
               </button>
             ))}
@@ -278,7 +278,7 @@ export function Terminal() {
 
           {/* ── status rail ── */}
           <div
-            className="relative flex items-center gap-2.5 border-t px-4 py-2 font-mono text-[11px] uppercase tracking-widest text-muted/80"
+            className="relative flex items-center gap-2.5 border-t px-4 py-2 font-mono text-label uppercase tracking-widest text-muted/90"
             style={{ borderColor: "color-mix(in oklab, var(--accent) 16%, transparent)" }}
           >
             <span className="text-accent/80">uplink stable</span>
@@ -296,7 +296,7 @@ export function Terminal() {
         ref={bodyRef}
         data-lenis-prevent
         onClick={() => inputRef.current?.focus()}
-        className="relative h-[22rem] space-y-1 overflow-y-auto px-4 py-3.5 font-mono text-[13px] leading-relaxed"
+        className="relative h-[22rem] space-y-1 overflow-y-auto px-4 py-3.5 font-mono text-note leading-relaxed"
       >
         {lines.map((l, i) => (
           <div
@@ -324,7 +324,7 @@ export function Terminal() {
             value={value}
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={onKeyDown}
-            className="w-full bg-transparent text-fg outline-none placeholder:text-muted/70"
+            className="w-full bg-transparent text-fg outline-none placeholder:text-muted/90"
             placeholder="type a command…"
             spellCheck={false}
             autoComplete="off"

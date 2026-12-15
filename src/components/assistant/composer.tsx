@@ -127,7 +127,7 @@ export const Composer = forwardRef<
     >
       {match && (
         <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-violet-400/25 bg-violet-500/10 px-3 py-2">
-          <p className="flex items-center gap-2 text-[11.5px] text-violet-200">
+          <p className="flex items-center gap-2 text-xs text-violet-200">
             <Briefcase className="size-3.5" />
             <span>
               <strong className="font-semibold">Role match</strong> — paste a job description; I&apos;ll map it to Asad&apos;s shipped work.
@@ -140,7 +140,7 @@ export const Composer = forwardRef<
       )}
       <div
         className={`flex items-end gap-1.5 rounded-2xl border bg-black/35 p-1.5 pl-3.5 transition-[border-color,box-shadow] focus-within:shadow-[0_0_0_4px_rgba(34,211,238,0.08)] ${
-          listening ? "border-rose-400/60" : "border-white/10 focus-within:border-accent/55"
+          listening ? "border-rose-400/60" : "border-line focus-within:border-accent/55"
         }`}
       >
         <textarea
@@ -156,7 +156,7 @@ export const Composer = forwardRef<
           }}
           placeholder={listening ? "Listening…" : match ? "Paste the job description here…" : "Ask anything about Asad…"}
           aria-label={match ? "Job description" : "Ask Asad's Assistant"}
-          className="max-h-[220px] min-h-[36px] w-full resize-none bg-transparent [scrollbar-width:thin] py-2 text-[13.5px] leading-relaxed text-fg outline-none placeholder:text-muted/60"
+          className="max-h-[220px] min-h-[36px] w-full resize-none bg-transparent [scrollbar-width:thin] py-2 text-sm leading-relaxed text-fg outline-none placeholder:text-muted/90"
         />
         {canListen && !busy && (
           <button
@@ -177,7 +177,7 @@ export const Composer = forwardRef<
             type="button"
             onClick={onStop}
             aria-label="Stop the answer"
-            className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/[0.06] text-fg transition-colors hover:bg-white/10"
+            className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-line-strong bg-white/[0.06] text-fg transition-colors hover:bg-white/10"
           >
             <Square className="size-3.5 fill-current" />
           </button>
@@ -193,7 +193,7 @@ export const Composer = forwardRef<
         )}
       </div>
       {draft.length > LIMIT * 0.8 && (
-        <p className="mt-1 px-1 text-right font-sans text-[10px] tabular-nums text-muted/60">
+        <p className="mt-1 px-1 text-right font-sans text-micro tabular-nums text-muted/90">
           {draft.length}/{LIMIT}
         </p>
       )}

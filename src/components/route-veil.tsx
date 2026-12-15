@@ -38,13 +38,19 @@ import { routeVeil } from "@/lib/route-veil";
        waited for (the hero's 3D scene, via routeVeil.pending) is drawn;
      - at least HOLD_MS has passed since it began, so the flight is seen.
    MAX_HOLD_MS is the backstop: past it the curtain lifts regardless, so a
-   throttled tab, a slow network or a press that never became a click cannot
-   leave anyone behind it. */
+   throttled tab or a press that never became a click cannot leave anyone
+   behind it. A page that was asked for and is still on its way is the one
+   exception: lifting then only uncovers the page being left, frozen, and a
+   second curtain follows when the new one lands. So a navigation keeps the
+   curtain until its page arrives (up to NAV_MAX_MS), and a page arriving that
+   late gets LATE_SETTLE_MS to finish what shows first. */
 
 const HOLD_MS = 620;
 const FADE_MS = 260;
 const TITLE_HOLD_MS = 300;
 const MAX_HOLD_MS = 2600;
+const NAV_MAX_MS = 10000;
+const LATE_SETTLE_MS = 1000;
 /* a press that has not become a click by this long after release was not a
    navigation (dragged off the link, or cancelled), and the curtain backs off */
 const PRESS_GRACE_MS = 350;
@@ -89,6 +95,9 @@ function pageLink(e: MouseEvent) {
   if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return null;
   const a = (e.target as Element | null)?.closest?.("a[href]");
   if (!(a instanceof HTMLAnchorElement)) return null;
+  // a link that plays its own way out (the Descent's dive into a planet)
+  // navigates once that is done; the veil meets it on arrival instead
+  if (a.hasAttribute("data-dive")) return null;
   if ((a.target && a.target !== "_self") || a.hasAttribute("download")) return null;
   const url = new URL(a.href, location.href);
   if (url.origin !== location.origin || url.pathname === location.pathname) return null;
@@ -102,15 +111,20 @@ type Flight = {
   to: string;
   began: number;
   arrived: boolean;
+  arrivedAt: number;
   lifted: boolean;
   clicked: boolean;
   title: Promise<void>;
   titleIn: () => void;
   timers: ReturnType<typeof setTimeout>[];
+  /** Back or Forward: no minimum hold, no title */
+  quick: boolean;
 };
 
 export function RouteVeil() {
   const [shown, setShown] = useState<{ id: number; to: string; lifting: boolean } | null>(null);
+  /** after a dive: the planet's light, clearing off the case study */
+  const [glow, setGlow] = useState<{ id: number; tint: string } | null>(null);
   const flight = useRef<Flight | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -134,12 +148,28 @@ export function RouteVeil() {
       }, FADE_MS);
     };
 
-    const begin = (to: string) => {
+    const backstop = (f: Flight) => {
+      if (f.lifted || flight.current !== f) return;
+      const now = performance.now();
+      if (!f.arrived) {
+        if (f.clicked && now - f.began < NAV_MAX_MS) f.timers.push(setTimeout(() => backstop(f), 100));
+        else lift(f);
+        return;
+      }
+      const settle = f.arrivedAt + LATE_SETTLE_MS - now;
+      if (settle > 0) f.timers.push(setTimeout(() => lift(f), settle));
+      else lift(f);
+    };
+
+    /* `quick` is for Back and Forward: the visitor is returning somewhere
+       they have been, so the curtain only covers the swap. No minimum hold,
+       no title to read: it lifts the moment the page is ready. */
+    const begin = (to: string, quick = false) => {
       const live = flight.current;
       if (live && !live.lifted && live.to === to) return live;
       let titleIn = () => {};
       const title = new Promise<void>((resolve) => {
-        if (reduced) resolve();
+        if (reduced || quick) resolve();
         else titleIn = () => setTimeout(resolve, TITLE_HOLD_MS);
       });
       const f: Flight = {
@@ -147,34 +177,54 @@ export function RouteVeil() {
         to,
         began: performance.now(),
         arrived: false,
+        arrivedAt: 0,
         lifted: false,
         clicked: false,
         title,
         titleIn: () => titleIn(),
         timers: [],
+        quick,
       };
       if (live && !live.lifted) live.timers.forEach(clearTimeout);
       flight.current = f;
       setShown({ id: f.id, to, lifting: false });
-      f.timers.push(setTimeout(() => lift(f), MAX_HOLD_MS));
+      f.timers.push(setTimeout(() => backstop(f), MAX_HOLD_MS));
       return f;
     };
 
     // the new page is in (dispatched by app/template.tsx once its own
     // children have run their effects, so routeVeil.pending is complete)
     const onArrived = () => {
-      onScreen = location.pathname;
       const live = flight.current;
+      const inFlight = live && !live.lifted;
+      /* A second announcement for the page already on screen is not a new
+         arrival (React runs a page's effects twice in development, and a
+         re-render can repeat it): starting a flight here put the curtain back
+         over a page that had just opened, the planet's light included. */
+      if (!inFlight && location.pathname === onScreen) return;
+      onScreen = location.pathname;
+      // the Descent's dive already flew us here: open out of its light
+      if (routeVeil.dive && !(live && !live.lifted)) {
+        const tint = routeVeil.dive;
+        routeVeil.dive = null;
+        const id = ++seq;
+        setGlow({ id, tint });
+        routeVeil.pending.splice(0);
+        window.dispatchEvent(new CustomEvent("route-revealed"));
+        setTimeout(() => setGlow((g) => (g && g.id === id ? null : g)), 1100);
+        return;
+      }
       const f = live && !live.lifted ? live : begin(location.pathname);
       if (f.arrived) return;
       f.arrived = true;
+      f.arrivedAt = performance.now();
       const page = Promise.allSettled([
         ...routeVeil.pending.splice(0),
         picturesInView(document.getElementById("main")),
         document.fonts?.ready,
       ]);
       const minimum = new Promise((resolve) =>
-        setTimeout(resolve, Math.max(0, HOLD_MS - (performance.now() - f.began))),
+        setTimeout(resolve, f.quick ? 0 : Math.max(0, HOLD_MS - (performance.now() - f.began))),
       );
       Promise.all([f.title, page, minimum]).then(() => lift(f));
     };
@@ -203,7 +253,7 @@ export function RouteVeil() {
     };
     // back and forward: start before the router begins building the page
     const onPop = () => {
-      if (location.pathname !== onScreen) begin(location.pathname).clicked = true;
+      if (location.pathname !== onScreen) begin(location.pathname, true).clicked = true;
     };
 
     window.addEventListener("route-arrived", onArrived);
@@ -260,7 +310,15 @@ export function RouteVeil() {
     }
   }, [id]);
 
-  if (!shown) return null;
+  const opening = glow && (
+    <div
+      key={`glow-${glow.id}`}
+      aria-hidden
+      className="dive-open pointer-events-none fixed inset-0 z-[120]"
+      style={{ ["--tint" as string]: glow.tint }}
+    />
+  );
+  if (!shown) return opening || null;
   const { name, sub, body } = destination(shown.to);
 
   return (
@@ -312,11 +370,11 @@ export function RouteVeil() {
         <p className="font-sans text-2xl font-bold tracking-tight text-fg [text-shadow:0_0_18px_var(--ring),0_2px_16px_rgba(2,3,9,0.9)] sm:text-3xl">
           {name}
         </p>
-        <p className="mt-1.5 font-sans text-[11px] uppercase tracking-[0.3em] text-fg/75 [text-shadow:0_1px_10px_rgba(2,3,9,0.95),0_0_4px_rgba(2,3,9,0.9)]">
+        <p className="mt-1.5 font-sans text-label uppercase tracking-[0.3em] text-fg/75 [text-shadow:0_1px_10px_rgba(2,3,9,0.95),0_0_4px_rgba(2,3,9,0.9)]">
           {sub}
         </p>
         {body && (
-          <p className="mt-4 font-sans text-[11px] uppercase tracking-[0.3em] text-accent [text-shadow:0_1px_10px_rgba(2,3,9,0.95),0_0_4px_rgba(2,3,9,0.9)]">
+          <p className="mt-4 font-sans text-label uppercase tracking-[0.3em] text-accent [text-shadow:0_1px_10px_rgba(2,3,9,0.95),0_0_4px_rgba(2,3,9,0.9)]">
             <Crosshair aria-hidden className="mr-1.5 inline size-3 align-[-1px]" />
             lock acquired
           </p>

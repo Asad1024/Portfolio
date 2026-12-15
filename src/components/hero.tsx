@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import { ScrambleText } from "./scramble-text";
 import { Magnetic } from "./magnetic";
@@ -9,19 +10,17 @@ import Image from "next/image";
 import { profile, projects } from "@/lib/data";
 import { routeVeil } from "@/lib/route-veil";
 import { ArrowRight } from "lucide-react";
+import { useFlightMode, useMounted } from "./space/use-flight-mode";
+import { signal } from "@/lib/signals";
+import { SceneBoundary } from "./space/scene-boundary";
+import { readStore, writeStore } from "@/lib/storage";
 
-/* The WebGL scene is client-only and lazily chunked: three and drei must never
-   land in the first-paint bundle, and none of it means anything during SSR. */
-const SolarSystem = dynamic(() => import("./space/solar-system"), {
-  ssr: false,
-  loading: () => (
-    <div className="flex size-full items-center justify-center">
-      <p className="font-sans text-xs text-muted">
-        initializing orbital view
-      </p>
-    </div>
-  ),
-});
+/* The home page's one 3D scene (see space/universe). The hero owns it because
+   the hero knows when the page is ready, but it is drawn into a fixed layer
+   behind every section rather than into the hero, so the camera can carry
+   the system down the page. Client-only and lazily chunked: three and drei
+   must never land in the first-paint bundle. */
+const Universe = dynamic(() => import("./space/universe"), { ssr: false });
 
 /* Entrance is CSS-transition driven rather than animated in JS: a throttled
    tab starves requestAnimationFrame, which would leave the hero stranded at
@@ -41,7 +40,7 @@ function subscribeToBoot(onChange: () => void) {
   return () => window.removeEventListener("boot-complete", onChange);
 }
 
-const hasBooted = () => sessionStorage.getItem("booted") === "1";
+const hasBooted = () => readStore("session", "booted") === "1";
 const filmPlaying = () => !hasBooted();
 
 /* After the film the hero arrives in steps rather than all on one frame: the
@@ -64,7 +63,26 @@ export function Hero() {
   // load nothing covers it, so it stays readable and a ripple passes over it.
   const [underVeil] = useState(() => routeVeil.navigated);
   const [revealed, setRevealed] = useState(false);
-  const [inView, setInView] = useState(true);
+  const mode = useFlightMode();
+  // the scene's layer lives in the layout; it exists once the page has mounted
+  const layer = useMounted() ? document.getElementById("universe-root") : null;
+
+  /* Holding the star for three seconds makes it flare: one of the hidden
+     signals. A ring fills under the pointer while it is held. */
+  const [holding, setHolding] = useState(false);
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const release = () => {
+    clearTimeout(holdTimer.current);
+    setHolding(false);
+  };
+  const press = () => {
+    setHolding(true);
+    holdTimer.current = setTimeout(() => {
+      window.dispatchEvent(new CustomEvent("sun-flare"));
+      signal("sun");
+      setHolding(false);
+    }, 3000);
+  };
   const [launched, setLaunched] = useState(false);
   /* Whether the 3D scene has drawn a frame. Until it has, its column stays
      clear, so the system fades in whole instead of the canvas appearing
@@ -78,11 +96,17 @@ export function Hero() {
 
   useEffect(() => {
     if (!underVeil) return;
+    let done = () => {};
     routeVeil.pending.push(
       new Promise<void>((resolve) => {
-        sceneWait.current = resolve;
+        done = resolve;
       }),
     );
+    sceneWait.current = done;
+    /* Each wait is settled by its own effect. Sharing one resolver let a
+       second run (React re-runs effects in development) replace the first,
+       which then never settled and held the veil to its full backstop. */
+    return () => done();
   }, [underVeil]);
   // without WebGL no frame is ever drawn: show the flat fallback after a while
   useEffect(() => {
@@ -100,18 +124,6 @@ export function Hero() {
     return () => clearTimeout(id);
   }, [ready]);
 
-  // Let the WebGL scene idle once it's off screen — see frameloop in
-  // space/solar-system.tsx for why this matters.
-  useEffect(() => {
-    const el = sectionRef.current;
-    if (!el) return;
-    const io = new IntersectionObserver(([e]) => setInView(e.isIntersecting), {
-      rootMargin: "150px",
-    });
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
-
   useEffect(() => {
     const onRevealed = () => setRevealed(true);
     window.addEventListener("route-revealed", onRevealed);
@@ -120,7 +132,7 @@ export function Hero() {
        and announces it rather than flipping a local copy, so the failsafe and
        the loader leave the session in exactly the same state. */
     const failsafe = setTimeout(() => {
-      sessionStorage.setItem("booted", "1");
+      writeStore("session", "booted", "1");
       window.dispatchEvent(new CustomEvent("boot-complete"));
       setRevealed(true);
       // longer than the whole intro film: firing inside it launched the planets
@@ -167,29 +179,49 @@ export function Hero() {
           No edge mask and no post-processing pass, so the canvas is genuinely
           transparent and the page's own starfield and nebula read straight
           through it. */}
+      {/* The system's slot: the right half on desktop, its own block under
+          the buttons on a phone. Nothing is drawn in it; the universe behind
+          the page measures it and frames the system into it, then holds the
+          system on screen as the hero text scrolls away and flies the camera
+          down into it. The ignition plays here, where the system appears. */}
       <div
-        className={`relative order-last mb-6 h-[min(100vw,26rem)] w-full shrink-0 transition-opacity duration-1000 md:absolute md:inset-y-0 md:right-[2.5%] md:order-none md:mb-0 md:h-full md:w-[52%] md:max-w-[907px] ${
-          ready && sceneDrawn ? "opacity-100" : "opacity-0"
-        }`}
+        id="system-slot"
+        aria-hidden
+        onPointerDown={press}
+        onPointerUp={release}
+        onPointerLeave={release}
+        onPointerCancel={release}
+        className="relative order-last mb-6 h-[min(100vw,26rem)] w-full shrink-0 md:absolute md:inset-y-0 md:right-[2.5%] md:order-none md:mb-0 md:h-full md:w-[52%] md:max-w-[907px]"
       >
-        {/* held under the intro film: rendered once so its shaders compile in
-            the film's dark opening, then still until the film hands over */}
-        <SolarSystem paused={!inView} held={!bootDone} launched={launched} onReady={onSceneReady} />
-        {/* Arrival: the star ignites and two shockwaves sweep out across the
-            screen as the system is flung into its orbits (see solar-system). */}
+        {holding && (
+          <span className="hold-ring pointer-events-none absolute left-1/2 top-1/2 size-40 -translate-x-1/2 -translate-y-1/2 rounded-full" />
+        )}
         {launched && (
-          <span aria-hidden className="pointer-events-none absolute inset-0 motion-reduce:hidden">
+          <span className="pointer-events-none absolute inset-0 motion-reduce:hidden">
             <span className="ignite" />
             <span className="shockwave" />
             <span className="shockwave shockwave-late" />
           </span>
         )}
       </div>
+      {layer &&
+        createPortal(
+          <SceneBoundary>
+            <Universe
+              held={!bootDone}
+              launched={launched}
+              shown={ready && sceneDrawn}
+              still={mode === "still"}
+              onReady={onSceneReady}
+            />
+          </SceneBoundary>,
+          layer,
+        )}
 
       <div className="relative z-10 mx-auto w-full max-w-shell px-6 pb-2 pt-20 md:pb-16 md:pt-32">
         <div className="md:max-w-[50%]">
           <p
-            className={`${BASE} ${fade} inline-flex items-center gap-2.5 rounded-full border border-line bg-bg/70 py-1 pl-1 pr-4 font-sans text-[12px] tracking-wide text-muted`}
+            className={`${BASE} ${fade} inline-flex items-center gap-2.5 rounded-full border border-line bg-bg/70 py-1 pl-1 pr-4 font-sans text-xs tracking-wide text-muted`}
             style={at(0)}
           >
             {profile.photo && (
@@ -212,7 +244,12 @@ export function Hero() {
           </p>
 
           <h1 className="mt-7 select-none md:mt-10 font-sans font-semibold leading-[0.95] tracking-[-0.05em]">
+            {/* The name decodes from symbols as it arrives, so the animated
+                text is hidden from screen readers and they get the plain
+                words instead of "-}#1 +1>{". */}
+            <span className="sr-only">Asad Shah, full-stack developer shipping AI products end to end.</span>
             <span
+              aria-hidden
               className={`${BASE} ${lift} block text-[clamp(3.5rem,8.1vw,6.9rem)] text-glow`}
               style={at(150)}
             >
@@ -226,6 +263,7 @@ export function Hero() {
               />
             </span>
             <span
+              aria-hidden
               className={`${BASE} ${rise} mt-6 block text-[clamp(1.55rem,3.2vw,2.55rem)] md:mt-10 font-medium leading-[1.15] tracking-[-0.03em] text-fg/85`}
               style={at(320)}
             >
@@ -244,7 +282,7 @@ export function Hero() {
             <Magnetic>
               <Link
                 href="/#work"
-                className="group inline-flex items-center gap-2.5 whitespace-nowrap rounded-full bg-fg px-5 py-3.5 text-sm font-medium text-bg transition-opacity hover:opacity-90 sm:px-7 sm:py-4 sm:text-[15px]"
+                className="btn btn-solid btn-md group sm:btn-lg"
               >
                 View selected work
                 <ArrowRight aria-hidden className="size-4 transition-transform duration-300" />
@@ -253,7 +291,7 @@ export function Hero() {
             <Magnetic>
               <Link
                 href="/#contact"
-                className="inline-flex items-center whitespace-nowrap rounded-full border border-line bg-bg/70 px-5 py-3.5 text-sm font-medium text-fg/90 transition-colors hover:border-accent hover:text-accent sm:px-7 sm:py-4 sm:text-[15px]"
+                className="btn btn-ghost btn-md sm:btn-lg"
               >
                 Get in touch
               </Link>
@@ -272,7 +310,7 @@ export function Hero() {
               <div key={k}>
                 <dt className="sr-only">{k}</dt>
                 <dd className="font-sans text-[1.75rem] font-semibold tracking-tight text-fg">{v}</dd>
-                <dd className="mt-0.5 font-sans text-[12.5px] text-muted">{k}</dd>
+                <dd className="mt-0.5 font-sans text-note text-muted">{k}</dd>
               </div>
             ))}
           </dl>
