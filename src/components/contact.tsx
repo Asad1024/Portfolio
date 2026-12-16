@@ -1,24 +1,17 @@
 import { contact } from "@/lib/data";
 import { Reveal } from "./reveal";
 import { Magnetic } from "./magnetic";
+import { CopyEmail } from "./copy-email";
 import { SiteFooter } from "./site-footer";
 import { GithubGraph } from "./github-graph";
-import { ArrowUpRight, Download } from "lucide-react";
+import { Download } from "lucide-react";
 
 /** Every way to reach me, as one row of buttons. `light` sets them for the
  *  white page past the event horizon. */
 export function ContactLinks({ className = "" }: { className?: string }) {
   return (
     <div className={`flex flex-wrap items-center gap-3 ${className}`}>
-      <Magnetic>
-        <a
-          href={`mailto:${contact.email}`}
-          className="btn btn-solid btn-lg"
-        >
-          {contact.email}
-          <ArrowUpRight aria-hidden className="size-4" />
-        </a>
-      </Magnetic>
+      <CopyEmail />
       <Magnetic>
         <a
           href={contact.phoneHref}

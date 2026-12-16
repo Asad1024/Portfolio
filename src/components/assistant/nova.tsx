@@ -20,7 +20,7 @@ export type Mood = "idle" | "thinking" | "speaking";
    frame loop, only while it is on screen; a single still frame for reduced
    motion. The small copy drops the streams. */
 
-type Dot = { x: number; y: number; z: number; hue: number };
+type Dot = { x: number; y: number; z: number; hue: number; rgb: string };
 
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 
@@ -29,7 +29,13 @@ function shell(n: number): Dot[] {
     const y = 1 - ((i + 0.5) / n) * 2;
     const r = Math.sqrt(1 - y * y);
     const a = i * GOLDEN;
-    return { x: Math.cos(a) * r, y, z: Math.sin(a) * r, hue: (y + 1) / 2 };
+    const hue = (y + 1) / 2;
+    // cyan at the top of the shell to violet at the bottom, worked out once:
+    // a colour written as text each frame is parsed again each frame
+    const red = Math.round(34 + (139 - 34) * (1 - hue));
+    const green = Math.round(211 + (92 - 211) * (1 - hue));
+    const blue = Math.round(238 + (246 - 238) * (1 - hue));
+    return { x: Math.cos(a) * r, y, z: Math.sin(a) * r, hue, rgb: `rgb(${red},${green},${blue})` };
   });
 }
 
@@ -133,12 +139,8 @@ export function Nova({
       for (const d of dots) {
         const q = project(d.x, d.y, d.z, R);
         const front = (q.z + 1) / 2;
-        const a = 0.18 + front * 0.82;
-        // cyan at the top of the shell to violet at the bottom
-        const r = Math.round(34 + (139 - 34) * (1 - d.hue));
-        const g = Math.round(211 + (92 - 211) * (1 - d.hue));
-        const b = Math.round(238 + (246 - 238) * (1 - d.hue));
-        ctx.fillStyle = `rgba(${r},${g},${b},${a})`;
+        ctx.globalAlpha = 0.18 + front * 0.82;
+        ctx.fillStyle = d.rgb;
         ctx.beginPath();
         ctx.arc(q.x, q.y, dotR * (0.55 + front * 0.75) * q.p, 0, Math.PI * 2);
         ctx.fill();
@@ -157,19 +159,26 @@ export function Nova({
           const q = project(ox, oz * sn, oz * ct, R);
           const fade = 1 - i / PER;
           const front = (q.z + 1.3) / 2.6;
-          ctx.fillStyle = `rgba(214, 250, 255, ${fade * (0.25 + front * 0.75)})`;
+          ctx.globalAlpha = fade * (0.25 + front * 0.75);
+          ctx.fillStyle = "rgb(214, 250, 255)";
           ctx.beginPath();
           ctx.arc(q.x, q.y, W * 0.014 * fade * q.p + 0.3, 0, Math.PI * 2);
           ctx.fill();
         }
       }
+      ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = "source-over";
     };
 
     draw(performance.now());
     if (reduced) return () => (ro.disconnect(), io.disconnect());
+    // the small orb at rest turns slowly enough that every other frame is
+    // as smooth to the eye, at half the work; any other mood, every frame
+    let frame = 0;
     const off = onTick(() => {
-      if (visible && size > 1) draw(performance.now());
+      if (!visible || size <= 1) return;
+      if (small && moodRef.current === "idle" && frame++ % 2) return;
+      draw(performance.now());
     });
     return () => {
       off();

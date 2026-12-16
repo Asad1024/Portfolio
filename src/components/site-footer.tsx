@@ -87,14 +87,14 @@ export function SiteFooter() {
                       href={l.href}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="group inline-flex items-center gap-1 break-all text-sm text-fg/80 transition-colors hover:text-accent"
+                      className="group inline-flex items-center gap-1 break-words text-sm text-fg/80 transition-colors hover:text-accent"
                     >
-                      {l.label}
+                      <Breakable text={l.label} />
                       <ArrowUpRight aria-hidden className="size-3 opacity-50 transition-opacity group-hover:opacity-100" />
                     </a>
                   ) : (
-                    <Link href={l.href} className="break-all text-sm text-fg/80 transition-colors hover:text-accent">
-                      {l.label}
+                    <Link href={l.href} className="break-words text-sm text-fg/80 transition-colors hover:text-accent">
+                      <Breakable text={l.label} />
                     </Link>
                   )}
                 </li>
@@ -113,5 +113,19 @@ export function SiteFooter() {
         <LocalTime />
       </div>
     </footer>
+  );
+}
+
+/** An address breaks after its @, if it must, not wherever the column ends
+ *  (break-all split the email as "…@gmail.c" / "om" on a phone). */
+function Breakable({ text }: { text: string }) {
+  const at = text.indexOf("@");
+  if (at <= 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, at + 1)}
+      <wbr />
+      {text.slice(at + 1)}
+    </>
   );
 }

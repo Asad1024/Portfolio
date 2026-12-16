@@ -2,12 +2,14 @@
 
 import { routeVeil } from "@/lib/route-veil";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { onTick } from "@/lib/ticker";
+import { boxOf } from "@/lib/layout";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AnimatePresence, motion } from "framer-motion";
-import { ArrowDown, ArrowRight } from "lucide-react";
+import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
+import { ArrowDown, ArrowRight, LayoutGrid, List } from "lucide-react";
 import { projects } from "@/lib/data";
 import {
   flight,
@@ -119,6 +121,27 @@ function Flight() {
     if (p) router.prefetch(`/work/${p.slug}`);
   }, [p, router]);
 
+  // the last planet's card stays up while its world does, so as the chart of
+  // every project rises over the end of the flight the card's top (and its
+  // button) would sit above the chart's heading: it fades as the chart comes
+  const cardLayer = useRef<HTMLDivElement>(null);
+  useEffect(
+    () =>
+      onTick(() => {
+        const el = cardLayer.current;
+        if (!el) return;
+        const vh = window.innerHeight;
+        const top = boxOf("all-work")?.top ?? Infinity;
+        const o = Math.min(1, Math.max(0, (top - vh * 0.45) / (vh * 0.3)));
+        const v = o.toFixed(2);
+        if (el.style.opacity !== v) {
+          el.style.opacity = v;
+          el.style.visibility = o < 0.01 ? "hidden" : "";
+        }
+      }),
+    [],
+  );
+
   return (
     <section
       id="work"
@@ -143,12 +166,15 @@ function Flight() {
             <span aria-hidden className="h-px w-8 bg-accent/50" />
             Selected work
           </p>
-          <p className="eyebrow text-muted tabular-nums">
-            <span className="text-[var(--tint)] transition-colors duration-500">
-              {String((index ?? (past ? PLANET_COUNT - 1 : 0)) + 1).padStart(2, "0")}
-            </span>{" "}
-            / {String(PLANET_COUNT).padStart(2, "0")}
-          </p>
+          <div className="flex items-baseline gap-6">
+            <WorldReadout />
+            <p className="eyebrow text-muted tabular-nums">
+              <span className="text-[var(--tint)] transition-colors duration-500">
+                {String((index ?? (past ? PLANET_COUNT - 1 : 0)) + 1).padStart(2, "0")}
+              </span>{" "}
+              / {String(PLANET_COUNT).padStart(2, "0")}
+            </p>
+          </div>
         </div>
 
         {/* the landing target, laid over the planet in view */}
@@ -176,6 +202,7 @@ function Flight() {
         {/* the card for the planet in view (on a phone, lifted clear of the
             assistant's orb in the corner below it) */}
         <div
+          ref={cardLayer}
           className={`pointer-events-none absolute inset-0 mx-auto flex max-w-shell px-6 ${
             desktop ? "items-center" : "items-end pb-[4.75rem]"
           }`}
@@ -286,9 +313,111 @@ function Flight() {
 
 /* ── the chart: every project, after the flight ─────────────────────────── */
 
+/* ── the approach readout ────────────────────────────────────────────────
+   Beside the stop counter: where the camera is between the worlds, to two
+   places, the world it is heading for, how fast, and a thin bar filling as it
+   closes in. When it settles, the bar flashes, the readout says so, and a
+   small tick sounds: you feel the scroll land. One line, on the counter's own
+   row, so it stays clear of the planet's screen below; wide screens only.
+
+   Written to the DOM from the page's one frame loop: it changes every frame. */
+function WorldReadout() {
+  const root = useRef<HTMLDivElement>(null);
+  const cur = useRef<HTMLSpanElement>(null);
+  const tgt = useRef<HTMLSpanElement>(null);
+  const spd = useRef<HTMLSpanElement>(null);
+  const bar = useRef<HTMLSpanElement>(null);
+  const word = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    let locked = true;
+    let from = Math.round(flight.target);
+    let lastTarget = from;
+    let flashAt = -1e9;
+    return onTick((now) => {
+      const el = root.current;
+      if (!el) return;
+      const first = FIRST_PLANET;
+      const last = FIRST_PLANET + PLANET_COUNT - 1;
+      // among the worlds only: the flight's other places have their own words
+      const among = flight.u > first - 0.6 && flight.u < last + 0.4 && !flight.dive;
+      el.style.opacity = among ? "1" : "0";
+      if (!among) return;
+
+      const u = flight.u;
+      // the world the scroll is asking for (the target itself glides with the
+      // scroll; the magnet brings it to rest on a whole stop)
+      const target = Math.min(last, Math.max(first, Math.round(flight.target)));
+      if (target !== lastTarget) {
+        // a new heading: the bar measures from where the camera is now
+        from = Math.min(last, Math.max(first - 1, u));
+        lastTarget = target;
+      }
+      const gap = Math.abs(target - u);
+      // drifting further off (a scroll that turns back to the same world):
+      // the bar measures the way back from the farthest point
+      if (gap > Math.abs(target - from)) from = u;
+      const leg = Math.max(0.001, Math.abs(target - from));
+      const progress = Math.min(1, Math.max(0, 1 - gap / leg));
+      const speed = Math.abs(flight.velocity);
+
+      if (locked && gap > 0.12) locked = false;
+      if (!locked && gap < 0.015 && speed < 0.04) {
+        locked = true;
+        flashAt = now;
+        sound.lock();
+      }
+      const n = (x: number) => (x - first + 1).toFixed(2).padStart(5, "0");
+      if (cur.current) cur.current.textContent = n(locked ? target : Math.max(first - 1, u));
+      if (tgt.current) tgt.current.textContent = String(target - first + 1).padStart(2, "0");
+      if (spd.current) spd.current.textContent = speed.toFixed(2);
+      if (bar.current) bar.current.style.transform = `scaleX(${locked ? 1 : progress.toFixed(3)})`;
+      if (word.current) {
+        const w = locked ? "Locked" : "Transit";
+        if (word.current.textContent !== w) word.current.textContent = w;
+      }
+      el.toggleAttribute("data-locked", locked);
+      el.style.setProperty("--flash", Math.max(0, 1 - (now - flashAt) / 700).toFixed(3));
+    });
+  }, []);
+  return (
+    <div
+      ref={root}
+      aria-hidden
+      className="world-readout relative hidden items-center gap-4 pb-1.5 font-mono text-micro uppercase tracking-[0.14em] text-fg/45 tabular-nums transition-opacity duration-500 md:flex"
+    >
+      <span>
+        cur <span ref={cur} className="text-fg/80">01.00</span>
+      </span>
+      <span>
+        tgt <span ref={tgt} className="text-[var(--tint)]">01</span>
+      </span>
+      <span>
+        spd <span ref={spd} className="text-fg/80">0.00</span>
+      </span>
+      <span className="flex w-[4.75rem] items-center gap-1.5">
+        <span className="world-dot size-1 rounded-full bg-[var(--tint)]" />
+        <span ref={word} className="world-word">Locked</span>
+      </span>
+      <span className="absolute inset-x-0 bottom-0 block h-px bg-fg/15">
+        <span ref={bar} className="world-bar absolute inset-0 origin-left bg-[var(--tint)]" />
+      </span>
+    </div>
+  );
+}
+
+/** the chart's two views: cards with their pictures, or a compact list */
+type ChartView = "grid" | "list";
+/** how the cards glide to their new places: slow out, slow in */
+const GLIDE = [0.76, 0, 0.24, 1] as const;
+
 function AllWork() {
   const flown = new Set(flightProjects.map((p) => p.slug));
   const ordered = [...projects.filter((p) => !flown.has(p.slug)), ...flightProjects];
+  const [view, setView] = useState<ChartView>("grid");
+  const list = view === "list";
+  // the cards leave in a wave: from the last when they shrink into the list,
+  // from the first when they open back out into cards
+  const delay = (i: number) => (list ? ordered.length - 1 - i : i) * 0.025;
   return (
     /* pulled up under the end of the flight: the closing line sits mid-screen,
        and without this the half screen below it scrolls past empty */
@@ -298,37 +427,89 @@ function AllWork() {
           <h2 className="h-section">
             The whole chart. <span className="text-muted">All {projects.length} projects.</span>
           </h2>
-          <p className="max-w-sm text-sm text-muted">The {projects.length - PLANET_COUNT} the flight skipped come first. The {PLANET_COUNT} you flew past are marked.</p>
-        </div>
-        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {ordered.map((q) => {
-            const c = TINT[q.slug] ?? "#22d3ee";
-            return (
-              <li key={q.slug}>
-                <Link
-                  href={`/work/${q.slug}`}
-                  style={{ ["--c" as string]: c }}
-                  className="group block overflow-hidden rounded-2xl border border-line bg-surface-1/70 transition-colors hover:border-[var(--c)]/60"
+          <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+            <p className="max-w-sm text-sm text-muted">The {projects.length - PLANET_COUNT} the flight skipped come first. The {PLANET_COUNT} you flew past are marked.</p>
+            {/* two views of the same chart */}
+            <div role="group" aria-label="Show the projects as" className="flex shrink-0 rounded-full border border-line bg-surface-1/70 p-1">
+              {(
+                [
+                  ["grid", "Cards", LayoutGrid],
+                  ["list", "List", List],
+                ] as const
+              ).map(([v, label, Icon]) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={view === v}
+                  onClick={() => setView(v)}
+                  className={`relative flex items-center gap-1.5 rounded-full px-3 py-1.5 font-sans text-note transition-colors ${view === v ? "text-bg" : "text-muted hover:text-fg"}`}
                 >
-                  <div className="relative aspect-[16/9] overflow-hidden bg-surface-1">
-                    <div className="absolute inset-0 transition-transform duration-700 group-hover:scale-[1.04]">
-                      <ProjectVisual slug={q.slug} variant="card" sizes="(max-width: 640px) 92vw, (max-width: 1024px) 46vw, 26rem" />
-                    </div>
-                  </div>
-                  <div className="p-4">
-                    <p className="flex items-center gap-2 eyebrow text-muted">
-                      <span className="size-1.5 rounded-full bg-[var(--c)]" />
-                      {[q.company, q.year].filter(Boolean).join(" · ")}
-                      {flown.has(q.slug) && <span className="ml-auto text-[var(--c)]">flown</span>}
-                    </p>
-                    <p className="mt-1.5 font-sans text-lg font-semibold tracking-tight">{q.title}</p>
-                    <p className="mt-1 line-clamp-2 text-sm leading-relaxed text-fg/60">{q.tagline}</p>
-                  </div>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
+                  {view === v && (
+                    <motion.span layoutId="chart-view" className="absolute inset-0 rounded-full bg-fg" transition={{ duration: 0.35, ease: GLIDE }} />
+                  )}
+                  <Icon aria-hidden className="relative size-3.5" />
+                  <span className="relative">{label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+        <LayoutGroup>
+          <ul className={list ? "grid gap-2" : "grid gap-4 sm:grid-cols-2 lg:grid-cols-3"}>
+            {ordered.map((q, i) => {
+              const c = TINT[q.slug] ?? "#22d3ee";
+              const glide = { duration: 0.65, ease: GLIDE, delay: delay(i) };
+              return (
+                <motion.li key={q.slug} layout transition={glide}>
+                  <Link
+                    href={`/work/${q.slug}`}
+                    style={{ ["--c" as string]: c }}
+                    className={`group overflow-hidden rounded-2xl border border-line bg-surface-1/70 transition-colors hover:border-[var(--c)]/60 ${
+                      list ? "flex items-center gap-4 px-3 py-3 pr-5 sm:py-3.5" : "block"
+                    }`}
+                  >
+                    {/* the picture in the cards; in the list a small world in the
+                        project's colour, as the flight drew it (a picture that
+                        small is only a smudge, and squeezing it is what made
+                        the glide stretch) */}
+                    {list ? (
+                      <motion.span
+                        key="world"
+                        initial={{ opacity: 0, scale: 0.6 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        transition={{ duration: 0.5, ease: GLIDE, delay: 0.25 + delay(i) }}
+                        aria-hidden
+                        className="chart-world ml-1.5 block size-9 shrink-0 rounded-full sm:size-10"
+                      />
+                    ) : (
+                      <motion.div
+                        key="picture"
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        transition={{ duration: 0.45, delay: 0.3 + delay(i) }}
+                        className="relative aspect-[16/9] w-full overflow-hidden bg-surface-1"
+                      >
+                        <div className="absolute inset-0 transition-transform duration-700 group-hover:scale-[1.04]">
+                          <ProjectVisual slug={q.slug} variant="card" sizes="(max-width: 640px) 92vw, (max-width: 1024px) 46vw, 26rem" />
+                        </div>
+                      </motion.div>
+                    )}
+                    <motion.div layout="position" transition={glide} className={list ? "min-w-0 flex-1" : "p-4"}>
+                      <p className="flex items-center gap-2 eyebrow text-muted">
+                        <span className="size-1.5 rounded-full bg-[var(--c)]" />
+                        {[q.company, q.year].filter(Boolean).join(" · ")}
+                        {flown.has(q.slug) && <span className="ml-auto text-[var(--c)]">flown</span>}
+                      </p>
+                      <p className={`font-sans font-semibold tracking-tight ${list ? "mt-1 text-base" : "mt-1.5 text-lg"}`}>{q.title}</p>
+                      <p className={`mt-1 text-sm leading-relaxed text-fg/60 ${list ? "line-clamp-1" : "line-clamp-2"}`}>{q.tagline}</p>
+                    </motion.div>
+                    {list && <ArrowRight aria-hidden className="hidden size-4 shrink-0 text-muted transition-transform duration-300 group-hover:translate-x-1 sm:block" />}
+                  </Link>
+                </motion.li>
+              );
+            })}
+          </ul>
+        </LayoutGroup>
       </div>
     </section>
   );

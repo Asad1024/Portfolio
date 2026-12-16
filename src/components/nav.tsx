@@ -4,11 +4,12 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { BrandMark } from "./brand-mark";
 import Link from "next/link";
-import { AnimatePresence, motion, useScroll, useSpring } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { Magnetic } from "./magnetic";
 import { TalkMenu } from "./talk-menu";
 import { SoundToggle } from "./sound-toggle";
 import { useScrollLock } from "@/lib/use-scroll-lock";
+import { onTick } from "@/lib/ticker";
 
 const links = [
   { href: "/#work", label: "Work" },
@@ -21,9 +22,44 @@ const links = [
 // nothing to subscribe to: `mounted` below only tells server from client
 const noSubscribe = () => () => {};
 
+/* The thin bar along the top that fills as the page is read. Each frame it
+   reads only the scroll position: the page's length is measured once and
+   again only when the page changes size (asking for it every frame made the
+   browser redo the page's layout mid-frame). It eases after the scroll, and
+   sleeps once it has caught up. */
+function ScrollProgress() {
+  const bar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const root = document.documentElement;
+    let span = 1;
+    const measure = () => {
+      span = Math.max(1, root.scrollHeight - window.innerHeight);
+    };
+    measure();
+    const seen = new ResizeObserver(measure);
+    seen.observe(document.body);
+    window.addEventListener("resize", measure);
+    let shown = -1;
+    let at = Math.min(1, window.scrollY / span);
+    const off = onTick(() => {
+      const to = Math.min(1, Math.max(0, window.scrollY / span));
+      at += (to - at) * 0.18;
+      if (Math.abs(to - at) < 0.0005) at = to;
+      // written only when it moves by a visible amount
+      if (Math.abs(at - shown) < 0.0002) return;
+      shown = at;
+      if (bar.current) bar.current.style.transform = `scaleX(${at})`;
+    });
+    return () => {
+      off();
+      seen.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+  return <div ref={bar} className="absolute inset-x-0 top-0 h-px origin-left bg-accent" style={{ transform: "scaleX(0)" }} />;
+}
+
 export function Nav() {
-  const { scrollYProgress } = useScroll();
-  const progress = useSpring(scrollYProgress, { stiffness: 120, damping: 30 });
   const [menuOpen, setMenuOpen] = useState(false);
   const [active, setActive] = useState<string | null>(null);
   const [docked, setDocked] = useState(false);
@@ -161,10 +197,7 @@ export function Nav() {
         }}
       />
       {/* scroll progress */}
-      <motion.div
-        className="absolute inset-x-0 top-0 h-px origin-left bg-accent"
-        style={{ scaleX: progress }}
-      />
+      <ScrollProgress />
       <nav className="relative mx-auto flex h-16 max-w-shell items-center justify-between px-6">
         <Magnetic>
           <Link href="/" className="group flex items-center gap-2" onClick={() => setMenuOpen(false)}>

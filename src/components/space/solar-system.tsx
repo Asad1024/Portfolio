@@ -7,6 +7,7 @@ import { NOISE_3D } from "./glsl";
 import { stackOrbits, type StackBand } from "@/lib/data";
 import { techColor, techGlyph } from "../tech-icon";
 import { flight } from "@/lib/flight";
+import { PULL_MS } from "@/lib/hero-spot";
 
 /** the system's own parts only work while the camera is in the system */
 const inSystem = () => flight.chapter === "system" && systemLook.k > 0.01;
@@ -124,6 +125,11 @@ const SURFACE_FRAG = /* glsl */ `
   uniform float uTime;
   /** 0 seen from afar (the hero), 1 once the disc fills much of the screen */
   uniform float uNear;
+  /* the loops count to uniforms (always 5 and 1), not to numbers written
+     in: Windows' shader compiler unrolls a loop with a fixed count at every
+     call, and froze the page while it did */
+  uniform int   uOctaves;
+  uniform int   uReach;
   varying vec3  vNormal;
   varying vec3  vView;
   varying vec3  vLocal;
@@ -132,7 +138,7 @@ const SURFACE_FRAG = /* glsl */ `
   float fbm(vec3 p) {
     float s = 0.0;
     float a = 0.5;
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < uOctaves; i++) {
       s += a * vnoise3(p);
       p *= 2.02;
       a *= 0.5;
@@ -148,9 +154,9 @@ const SURFACE_FRAG = /* glsl */ `
     vec3 f = fract(x);
     float d1 = 9.0;
     float d2 = 9.0;
-    for (int a = -1; a <= 1; a++)
-    for (int b = -1; b <= 1; b++)
-    for (int c = -1; c <= 1; c++) {
+    for (int a = -uReach; a <= uReach; a++)
+    for (int b = -uReach; b <= uReach; b++)
+    for (int c = -uReach; c <= uReach; c++) {
       vec3 g = vec3(float(a), float(b), float(c));
       vec3 o = vec3(hash3(i + g), hash3(i + g + 19.1), hash3(i + g + 41.3));
       float d = length(g + o - f);
@@ -316,6 +322,8 @@ export function Sun({ color, live = inSystem }: { color: string; live?: () => bo
       uCool: { value: coolOf(color) },
       uTime: { value: 0 },
       uNear: { value: 0 },
+      uOctaves: { value: 5 },
+      uReach: { value: 1 },
     }),
     [color],
   );
@@ -417,6 +425,30 @@ export const systemLook = { k: 1 };
 
 const FULL = new THREE.Color("#ffffff");
 const RECEDED = new THREE.Color("#5a6b7a");
+
+/* The cursor, for the bodies near it. The scene takes no pointer events (it
+   sits behind the page), so it is read off the window: a mouse only, since
+   a finger on a phone is scrolling. One listener for every body. */
+const cursor = { x: 0, y: 0, at: -1e9, on: false };
+function watchCursor() {
+  if (cursor.on || typeof window === "undefined") return;
+  cursor.on = true;
+  window.addEventListener(
+    "pointermove",
+    (e) => {
+      if (e.pointerType !== "mouse") return;
+      cursor.x = e.clientX;
+      cursor.y = e.clientY;
+      cursor.at = performance.now();
+    },
+    { passive: true },
+  );
+}
+const NDC = new THREE.Vector3();
+const AT_CURSOR = new THREE.Vector3();
+/** how far the cursor reaches, in pixels, and how far a body leans to it (a share of the gap) */
+const REACH_PX = 120;
+const LEAN = 0.22;
 const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
 
 /* ── orbits + planets ───────────────────────────────────────────────────── */
@@ -824,6 +856,9 @@ function Planet({
   const aspect = useThree((st) => st.size.width / Math.max(1, st.size.height));
   const narrow = Math.min(1, Math.max(0.66, aspect * 1.4));
   const iconWorld = BODY_SIZE * 3.1 * narrow;
+  useEffect(watchCursor, []);
+  /** how strongly the cursor has this body, eased */
+  const near = useRef(0);
   const spriteH = iconWorld / ICON_FRACTION / CAMERA_DISTANCE;
   const spriteW = spriteH * (CANVAS_W / CANVAS_H);
 
@@ -885,11 +920,40 @@ function Planet({
     const centre = state.camera.position.length();
     const depth = clamp01((centre + body.radius - distance) / (2 * body.radius));
 
+    /* The cursor: a body near it comes up to full brightness and leans a
+       little toward it, as if drawn, and settles back when it moves on. Its
+       size never changes (see below). */
+    let want = 0;
+    let aimed = false;
+    const m = mesh.current;
+    if (m && performance.now() - cursor.at < 2500 && systemLook.k > 0.5) {
+      group.current.getWorldPosition(NDC).project(state.camera);
+      const r = state.gl.domElement.getBoundingClientRect();
+      const px = ((NDC.x + 1) / 2) * r.width + r.left;
+      const py = ((1 - NDC.y) / 2) * r.height + r.top;
+      const gap = Math.hypot(px - cursor.x, py - cursor.y);
+      want = Math.max(0, 1 - gap / REACH_PX);
+      want = want * want * (3 - 2 * want);
+      if (want > 0 || near.current > 0.001) {
+        // the cursor's point at the body's own depth, in the body's frame
+        AT_CURSOR.set(((cursor.x - r.left) / r.width) * 2 - 1, 1 - ((cursor.y - r.top) / r.height) * 2, NDC.z).unproject(state.camera);
+        group.current.worldToLocal(AT_CURSOR);
+        aimed = true;
+      }
+    }
+    near.current += (want - near.current) * 0.12;
+    if (m) {
+      // aimed this frame: lean toward the cursor; otherwise drift home
+      if (aimed) m.position.copy(AT_CURSOR).multiplyScalar(LEAN * near.current);
+      else if (m.position.lengthSq() > 1e-8) m.position.multiplyScalar(0.88);
+    }
+
     if (material.current) {
-      material.current.opacity = (0.5 + depth * 0.42) * systemLook.k;
+      const h = near.current;
+      material.current.opacity = THREE.MathUtils.lerp((0.5 + depth * 0.42) * systemLook.k, systemLook.k, h);
       // multiplying toward a cool grey rather than tinting: what recedes
       // should lose presence, not gain a colour
-      material.current.color.lerpColors(RECEDED, FULL, 0.35 + depth * 0.65);
+      material.current.color.lerpColors(RECEDED, FULL, THREE.MathUtils.lerp(0.35 + depth * 0.65, 1, h));
     }
 
     /* One size, always. Depth reads through opacity and the pull toward
@@ -1002,6 +1066,17 @@ export function FirstFrame({ onReady }: { onReady?: () => void }) {
     requestAnimationFrame(() => onReady?.());
   });
   return null;
+}
+
+/** How far into the opening pull-back the camera still is: 1 before the
+ *  launch (held close on the star, where the intro film left it), easing to
+ *  0 over PULL_MS after it. Fast at first and settling slowly, the way a
+ *  crane shot lands. */
+export function launchPull() {
+  if (launch.reduced) return 0;
+  if (launch.at < 0) return 1;
+  const k = clamp01((performance.now() - launch.at) / PULL_MS);
+  return (1 - k) ** 3;
 }
 
 /* ── launch control ─────────────────────────────────────────────────────── */

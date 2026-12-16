@@ -101,7 +101,7 @@ export function Signals() {
         <div
           key={toast.id}
           role="status"
-          className="sig-toast fixed bottom-6 left-1/2 z-[130] flex -translate-x-1/2 items-center gap-4 rounded-full border border-line bg-surface-1/90 py-2.5 pl-3 pr-5 shadow-[0_20px_60px_-20px_rgba(0,0,0,0.9)] backdrop-blur-md"
+          className="sig-toast fixed left-1/2 top-20 z-[130] flex items-center gap-4 rounded-full border border-line bg-surface-1/90 py-2.5 pl-3 pr-5 shadow-[0_20px_60px_-20px_rgba(0,0,0,0.9)] backdrop-blur-md"
         >
           <span className="flex size-9 items-center justify-center rounded-full border border-accent/40 bg-accent/10 font-mono text-label text-accent tabular-nums">
             {toast.count}/{SIGNALS.length}

@@ -141,11 +141,21 @@ export function Assistant() {
   }, []);
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  // a passing remark clears itself; a question waits for its answer
+  // a passing remark clears itself; a question waits for its answer. A
+  // remark also steps aside once the visitor scrolls on: they have moved
+  // past it, and the card sits over the content they are moving to.
   useEffect(() => {
     if (!toast || toast.sticky) return;
     const t = setTimeout(() => setToast(null), toast.ms ?? 6500);
-    return () => clearTimeout(t);
+    const from = window.scrollY;
+    const onScroll = () => {
+      if (Math.abs(window.scrollY - from) > window.innerHeight * 0.35) setToast(null);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("scroll", onScroll);
+    };
   }, [toast]);
 
   /* ── where the visitor is: the section crossing the middle of the screen,
@@ -306,8 +316,11 @@ export function Assistant() {
      It used to arrive 2.6s in and stay until dismissed, over the corner of
      the work list, before anyone had read a word. Now the work speaks first:
      the offer comes after a while on the site, clears itself if ignored, and
-     never comes on a phone, where a card that size covers the page. */
+     never comes on a phone, where a card that size covers the page. It also
+     waits for the visitor to pause: offered mid-scroll, it landed over
+     whatever was arriving (a chapter's caption, its figures). */
   const GREET_AFTER_MS = 20_000;
+  const GREET_STILL_MS = 2_500;
   useEffect(() => {
     if (!booted || hidden || mobile || open || touring) return;
     let greeted = false;
@@ -315,7 +328,9 @@ export function Assistant() {
       greeted = readStore("session", "kepler-greeted") === "1";
     } catch {}
     if (greeted) return;
-    const t = setTimeout(() => {
+    let still = 0;
+    const greet = () => {
+      window.removeEventListener("scroll", waitForStill);
       try {
         writeStore("session", "kepler-greeted", "1");
       } catch {}
@@ -327,10 +342,23 @@ export function Assistant() {
             { label: "Ask me", Icon: Sparkles, run: () => openChat() },
           ],
         },
-        14_000,
+        10_000,
       );
+    };
+    // after the wait, the greeting comes at the first pause in scrolling
+    const waitForStill = () => {
+      window.clearTimeout(still);
+      still = window.setTimeout(greet, GREET_STILL_MS);
+    };
+    const t = setTimeout(() => {
+      waitForStill();
+      window.addEventListener("scroll", waitForStill, { passive: true });
     }, GREET_AFTER_MS);
-    return () => clearTimeout(t);
+    return () => {
+      clearTimeout(t);
+      window.clearTimeout(still);
+      window.removeEventListener("scroll", waitForStill);
+    };
   }, [booted, hidden, mobile, open, touring, speak, startTour, openChat]);
 
   /* Nothing else pops up on its own. Hints while scrolling and a remark on

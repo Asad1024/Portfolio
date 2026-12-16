@@ -244,6 +244,10 @@ const VERT = /* glsl */ `
   uniform float uTime;
   uniform float uPixelRatio;
   uniform float uSize;
+  // the cursor, on the screen (-1..1 both ways), and how hard it pushes
+  uniform vec2 uPointer;
+  uniform float uPush;
+  uniform float uAspect;
   varying float vAlpha;
   varying float vMix;
 
@@ -277,9 +281,19 @@ const VERT = /* glsl */ `
 
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     gl_Position = projectionMatrix * mv;
+    // the cursor parts the dust: grains near it are pushed out of its way,
+    // turning a little as they go, and flow back when it moves on. Done on
+    // the screen, so it follows the pointer exactly whatever the camera does
+    vec2 ndc = gl_Position.xy / gl_Position.w;
+    vec2 d = (ndc - uPointer) * vec2(uAspect, 1.0);
+    float r = length(d);
+    float near = exp(-r * r / 0.024) * uPush;
+    vec2 dir = r > 1e-4 ? d / r : vec2(0.0);
+    vec2 off = (dir * (0.1 + 0.05 * aSeed) + vec2(-dir.y, dir.x) * 0.05 * (aSeed - 0.5)) * near;
+    gl_Position.xy = (ndc + off / vec2(uAspect, 1.0)) * gl_Position.w;
     // near-uniform dots: a crisp shape wants every grain about the same size
     gl_PointSize = max(1.5, uSize * uPixelRatio * (0.85 + aSeed * 0.3) * (52.0 / -mv.z));
-    vAlpha = (0.55 + 0.45 * aSeed) * smoothstep(0.0, 0.15, e);
+    vAlpha = (0.55 + 0.45 * aSeed) * smoothstep(0.0, 0.15, e) * (1.0 + 0.7 * near);
     vMix = aSeed;
   }
 `;
@@ -339,6 +353,9 @@ export function Supernova({ behind }: { behind: () => boolean }) {
         uColorA: { value: tint[0].clone() },
         uColorB: { value: new THREE.Color("#ffffff") },
         uHeat: { value: 1 },
+        uPointer: { value: new THREE.Vector2(9, 9) },
+        uPush: { value: 0 },
+        uAspect: { value: 1 },
       },
       transparent: true,
       depthWrite: false,
@@ -365,6 +382,20 @@ export function Supernova({ behind }: { behind: () => boolean }) {
   );
 
   const colA = useRef(new THREE.Color());
+  /** the cursor on the screen, and when it last moved */
+  const cursor = useRef({ x: 9, y: 9, at: -1e9 });
+  useEffect(() => {
+    // a mouse only: a finger dragging the page is scrolling, not pointing
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse") return;
+      const c = cursor.current;
+      c.x = (e.clientX / window.innerWidth) * 2 - 1;
+      c.y = 1 - (e.clientY / window.innerHeight) * 2;
+      c.at = performance.now();
+    };
+    window.addEventListener("pointermove", onMove, { passive: true });
+    return () => window.removeEventListener("pointermove", onMove);
+  }, []);
 
   useFrame((state) => {
     const t = state.clock.elapsedTime;
@@ -410,6 +441,12 @@ export function Supernova({ behind }: { behind: () => boolean }) {
     if (morph < 1) c0.copy(tint[0]).lerp(WHITE, 1 - morph);
     u.uColorA.value.copy(c0);
     u.uSize.value = behind() ? 1.5 : 1.8;
+    // the cursor parts a formed shape, while it moves and a moment after
+    const cur = cursor.current;
+    const live = morph >= 1 && !behind() && performance.now() - cur.at < 1400 ? 1 : 0;
+    u.uPush.value += (live - u.uPush.value) * 0.08;
+    u.uPointer.value.set(cur.x, cur.y);
+    u.uAspect.value = state.size.width / Math.max(1, state.size.height);
 
     // the whole cloud turns slowly, tipped by the pointer through the rig
     if (cloud.current) {
@@ -436,7 +473,7 @@ export function Supernova({ behind }: { behind: () => boolean }) {
       )}
       <mesh ref={ring} rotation={[-Math.PI / 2 + 0.3, 0, 0]} raycast={() => null}>
         <ringGeometry args={[0.985, 1, 128]} />
-        <meshBasicMaterial color="#e8fbff" transparent opacity={0} side={THREE.DoubleSide} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
+        <meshBasicMaterial color="#e8fbff" transparent opacity={0} side={THREE.DoubleSide} forceSinglePass depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
       </mesh>
       <points ref={cloud} geometry={geometry} material={material} frustumCulled={false} raycast={() => null} />
     </group>

@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
-import { ScrambleText } from "./scramble-text";
 import { Magnetic } from "./magnetic";
 import Image from "next/image";
 import { profile, projects } from "@/lib/data";
@@ -41,26 +40,50 @@ function subscribeToBoot(onChange: () => void) {
 }
 
 const hasBooted = () => readStore("session", "booted") === "1";
-const filmPlaying = () => !hasBooted();
+/* Whether this visit came in through the intro film. Latched: it stays true
+   after the film ends, which is when it matters. The film's name of light
+   lands on the hero's, glyph for glyph (see preloader), so the hero's name is
+   already there, readable and still, when the film lifts. */
+let filmSeen = false;
+const cameThroughFilm = () => (filmSeen ||= !hasBooted());
 
 /* After the film the hero arrives in steps rather than all on one frame: the
-   name starts decoding and the text slides in first, the star ignites and
+   name lights up and the text slides in first, the star ignites and
    flings the planets out a beat later, and the page's sky fades in last
    (see space/starfield). Firing all of it together is what made the
    hand-over stutter. */
 const LAUNCH_AFTER_MS = 350;
 
+/* The name arrives clean: it rises into focus as the page paints (a CSS
+   animation, so it runs before any script and the name is never held back), and when the hero takes over from the intro
+   film or the curtain, one sweep of light passes across it. Its letters never
+   change and it never changes size, so nothing laid out around it moves, and
+   pointing at it does nothing. With less motion asked for, it is simply
+   there. */
+function HeroName({ lit, late }: { lit: boolean; late: boolean }) {
+  return (
+    <span className="hero-name relative inline-block">
+      <span className="hero-name-ink">Asad Shah</span>
+      {/* through the film, its own name is still gliding onto this one when
+          the page is told: the light waits until it has landed */}
+      <span aria-hidden className={`hero-name-sheen ${lit ? "is-lit" : ""}`} style={late ? { animationDelay: "1.05s" } : undefined}>
+        Asad Shah
+      </span>
+    </span>
+  );
+}
+
 export function Hero() {
-  // The name only starts decrypting once BOTH curtains are gone: the
+  // The name only lights up once BOTH curtains are gone: the
   // first-visit preloader and the route-transition veil.
   const bootDone = useSyncExternalStore(subscribeToBoot, hasBooted, () => false);
-  // under the film the name holds symbols, so as the curtain lifts it
-  // decodes from them rather than being readable and then breaking up
-  // (false on the server, so the HTML always carries the real name)
-  const underFilm = useSyncExternalStore(subscribeToBoot, filmPlaying, () => false);
+  // Coming through the intro film, the film's light lands on the name in
+  // this exact spot, so here it is already readable and in place, and a
+  // a sweep of light passes over it as it takes over (false on the server)
+  const viaFilm = useSyncExternalStore(subscribeToBoot, cameThroughFilm, () => false);
   // the same when arriving from another page: the route veil is over the
-  // hero as it mounts, and the name decodes as the veil lifts. On a plain
-  // load nothing covers it, so it stays readable and a ripple passes over it.
+  // hero as it mounts, and the name lights up as the veil lifts. On a plain
+  // load nothing covers it, so it stays readable and the light passes over it.
   const [underVeil] = useState(() => routeVeil.navigated);
   const [revealed, setRevealed] = useState(false);
   const mode = useFlightMode();
@@ -84,6 +107,16 @@ export function Hero() {
     }, 3000);
   };
   const [launched, setLaunched] = useState(false);
+  /* The intro film wakes the scene while its name holds still on the dark,
+     before the hand-over: the first frames of a scene that has been held
+     are the slow ones (its textures go up to the graphics card), and there
+     they are never seen, where at the hand-over they stuttered the launch. */
+  const [woken, setWoken] = useState(false);
+  useEffect(() => {
+    const wake = () => setWoken(true);
+    window.addEventListener("scene-wake", wake, { once: true });
+    return () => window.removeEventListener("scene-wake", wake);
+  }, []);
   /* Whether the 3D scene has drawn a frame. Until it has, its column stays
      clear, so the system fades in whole instead of the canvas appearing
      blank and then popping full. Arriving from another page, the route veil
@@ -116,6 +149,9 @@ export function Hero() {
   const onSceneReady = useCallback(() => {
     setSceneDrawn(true);
     sceneWait.current();
+    // the intro film holds its first beat until the scene has been built
+    // (its shaders compiled), so that work never stalls the film mid-flight
+    window.dispatchEvent(new CustomEvent("scene-ready"));
   }, []);
 
   useEffect(() => {
@@ -152,7 +188,7 @@ export function Hero() {
      that is visible — held at opacity 0 behind the intro it read as a
      five-second paint on a phone. The intro curtain and the decrypt already
      hide it and bring it on; the slide is all the entrance it needs. */
-  const lift = ready ? "translate-y-0" : "translate-y-10";
+  const lift = ready || viaFilm ? "translate-y-0" : "translate-y-10";
   const at = (ms: number) => ({ transitionDelay: `${ms}ms` });
 
   return (
@@ -208,9 +244,12 @@ export function Hero() {
         createPortal(
           <SceneBoundary>
             <Universe
-              held={!bootDone}
+              held={!bootDone && !woken}
               launched={launched}
-              shown={ready && sceneDrawn}
+              // under the film the scene is already up (drawn once, then
+              // still): the film's sun comes to rest on its star, and when
+              // the film lifts the star is there rather than fading in late
+              shown={(ready || viaFilm) && sceneDrawn}
               still={mode === "still"}
               onReady={onSceneReady}
             />
@@ -244,23 +283,17 @@ export function Hero() {
           </p>
 
           <h1 className="mt-7 select-none md:mt-10 font-sans font-semibold leading-[0.95] tracking-[-0.05em]">
-            {/* The name decodes from symbols as it arrives, so the animated
-                text is hidden from screen readers and they get the plain
-                words instead of "-}#1 +1>{". */}
+            {/* The name is drawn twice (the ink, and a sweep of light over it)
+                so the drawn copies are hidden from screen readers, which get
+                the plain words once. */}
             <span className="sr-only">Asad Shah, full-stack developer shipping AI products end to end.</span>
             <span
+              id="hero-name"
               aria-hidden
               className={`${BASE} ${lift} block text-[clamp(3.5rem,8.1vw,6.9rem)] text-glow`}
               style={at(150)}
             >
-              <ScrambleText
-                text="Asad Shah"
-                trigger="manual"
-                active={ready}
-                masked={underFilm || underVeil}
-                ripple
-                duration={1100}
-              />
+              <HeroName lit={ready} late={viaFilm} />
             </span>
             <span
               aria-hidden

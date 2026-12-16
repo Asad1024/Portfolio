@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { PerformanceMonitor, Stars } from "@react-three/drei";
+import { Stars } from "@react-three/drei";
 import * as THREE from "three";
 import {
   CAMERA_POSITION,
@@ -12,14 +12,18 @@ import {
   useAccent,
   useBodies,
   useLaunch,
+  launchPull,
 } from "./solar-system";
+import { HERO_PULL, SYSTEM_SPAN, heroSpot } from "@/lib/hero-spot";
 import { CorridorDust, ProjectPlanets, planetLayout } from "./project-planets";
 import { Supernova, NOVA_CENTER } from "./supernova";
 import { FlightLog, LOG_CENTER, route, logParam, legLengths, OVERVIEW_AT } from "./flight-log";
 import { Warp } from "./warp";
+import { TextureUploader } from "./texture-load";
 import { BlackHole, HOLE_CENTER } from "./black-hole";
 import { sound } from "@/lib/sound";
 import { boxOf } from "@/lib/layout";
+import { readStore, writeStore } from "@/lib/storage";
 import {
   flight,
   measureScene,
@@ -50,29 +54,8 @@ import {
 
 /** how far the hero framing is from the star, solved per viewport below */
 const HERO_DIR = new THREE.Vector3(...CAMERA_POSITION).normalize();
-/** widest thing in the system, ring plus an icon, in scene units */
-const SYSTEM_SPAN = 16.4;
 const FOV = FLIGHT_FOV;
 const DIVE_MS = 1500;
-
-type Frame = { x: number; y: number };
-/** where on screen (0–1) the hero's system sits: the centre of its slot as
- *  laid out at the top of the page, so the system holds still on screen as the
- *  hero text scrolls away from it */
-function heroFrame(w: number, h: number): Frame & { size: number } {
-  const slot = document.getElementById("system-slot");
-  if (!slot) return { x: 0.72, y: 0.5, size: Math.min(w * 0.5, h * 0.8) };
-  const r = slot.getBoundingClientRect();
-  const top = r.top + window.scrollY;
-  return {
-    x: (r.left + r.width / 2) / w,
-    y: (top + r.height / 2) / h,
-    /* on a phone the slot is the full width of the screen, and the planets'
-       badges on the outer orbit hang past the system's span: held in a
-       little so none is cut by the screen's edge */
-    size: Math.min(r.width, r.height) * (w < 768 ? 0.8 : 0.98),
-  };
-}
 
 /* ── the rig's working parts ─────────────────────────────────────────────────
    Everything the rig computes each frame goes into these, reused rather than
@@ -103,19 +86,43 @@ function sway({ eye, look }: Pose, p: Pointer, amount: number) {
 /* ── supernova ── the camera holds off the star, then sits back from the dust
    as it takes each shape, the shape beside its card. Warping in it comes from
    far down the line of sight; warping out it flies on through the dust. */
-function placeNova(pose: Pose, shot: Shot, behind: boolean, w: number, now: number) {
+/** the widest and tallest of the four shapes, in pixels, at the settled
+    distance on a screen 800 tall (the shapes scale with the screen's height) */
+const NOVA_SHAPE = { w: 470, h: 310, at: 800 };
+/** where a shape can sit beside its card: the space right of the card, under
+    the section's header and over its large figures (see capabilities.tsx,
+    whose layout these numbers follow) */
+function novaRoom(w: number, h: number) {
+  const shell = Math.min(w, 1248);
+  const left = (w - shell) / 2 + 24;
+  const card = Math.min((shell - 48) * 0.46, 576);
+  const x0 = left + card + 40;
+  const x1 = left + shell - 48;
+  const figures = Math.min(88, Math.max(48, w * 0.06)) + 24;
+  const y0 = 96 + 40;
+  const y1 = h - h * 0.08 - figures - 20;
+  return { x: (x0 + x1) / 2 / w, y: (y0 + y1) / 2 / h, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) };
+}
+function placeNova(pose: Pose, shot: Shot, behind: boolean, w: number, h: number, now: number) {
   const { nova, warp } = flight;
   const settle = smoothstep(0.75, 1.1, nova);
-  const dist = 31 + settle * 9 + (nova > 0.5 ? -warp * 48 : warp * 150);
+  // (beside it whenever the section is pinned: the page's own test, which
+  // counts the scrollbar in the width where this canvas does not)
+  const beside = behind ? 0 : settle;
+  // beside its card, the shape stands back as far as it must to fit the room
+  // it has, so it never runs under the card or the figures
+  const room = novaRoom(w, h);
+  const big = h / NOVA_SHAPE.at;
+  const fit = Math.max(1, (NOVA_SHAPE.w * big) / (room.w * 0.94), (NOVA_SHAPE.h * big) / (room.h * 0.94));
+  const dist = (31 + settle * 9) * (1 + (fit - 1) * beside) + (nova > 0.5 ? -warp * 48 : warp * 150);
   pose.eye.set(Math.sin(now * 0.07) * 3, 2.5 + Math.cos(now * 0.05) * 1.2, dist).add(NOVA_CENTER);
   pose.look.copy(NOVA_CENTER);
   // the blast shakes the lens for a beat
   const shake = smoothstep(0.24, 0.3, nova) * (1 - smoothstep(0.3, 0.7, nova));
   pose.eye.x += (Math.random() - 0.5) * shake * 0.8;
   pose.eye.y += (Math.random() - 0.5) * shake * 0.8;
-  const k = !behind && w >= 1024 ? settle : 0;
-  shot.x = THREE.MathUtils.lerp(0.5, 0.67, k);
-  shot.y = 0.5;
+  shot.x = THREE.MathUtils.lerp(0.5, room.x, beside);
+  shot.y = THREE.MathUtils.lerp(0.5, room.y, beside);
   shot.fov = FOV + warp * 30;
 }
 
@@ -214,9 +221,9 @@ function Rig({ still }: { still: boolean }) {
 
   /* The splines are rebuilt when the viewport changes: the hero framing's
      distance depends on how big the hero's column is. */
-  const [hero, setHero] = useState(() => heroFrame(size.width, size.height));
+  const [hero, setHero] = useState(() => heroSpot(size.width, size.height));
   useEffect(() => {
-    const measure = () => setHero(heroFrame(window.innerWidth, window.innerHeight));
+    const measure = () => setHero(heroSpot(window.innerWidth, window.innerHeight));
     measure();
     // fonts and the hero's entrance can move the slot after mount
     const t = setTimeout(measure, 600);
@@ -300,7 +307,7 @@ function Rig({ still }: { still: boolean }) {
       flight.warp += (scene.warp - flight.warp) * (1 - Math.exp(-dt * 9));
       if (scene.chapter === "supernova") {
         flight.nova += (scene.nova - flight.nova) * ease;
-        placeNova(pose, shot, scene.novaBehind, w, state.clock.elapsedTime);
+        placeNova(pose, shot, scene.novaBehind, w, h, state.clock.elapsedTime);
         sway(pose, p, 0.8);
       } else if (scene.chapter === "log") {
         flight.log += (scene.log - flight.log) * ease;
@@ -336,6 +343,21 @@ function Rig({ still }: { still: boolean }) {
     const t = Math.min(1, u / LAST_STOP);
     paths.eye.getPoint(t, pose.eye);
     paths.look.getPoint(t, pose.look);
+
+    /* The opening shot. The intro film leaves its sun where the hero's star
+       is, as big as the star looks from HERO_PULL of the way out (see
+       lib/hero-spot); the camera starts there, close in and swung round, and
+       pulls back with a slow turn as the planets fly out of the star. */
+    const pull = still ? 0 : launchPull() * (1 - smoothstep(0, 1, u));
+    if (pull > 0) {
+      AT.subVectors(pose.eye, pose.look)
+        .multiplyScalar(1 - (1 - HERO_PULL) * pull)
+        .applyAxisAngle(UP, -0.55 * pull);
+      // lower, too: the system seen nearer edge-on, rising to the hero's view
+      SIDE.crossVectors(AT, UP).normalize();
+      AT.applyAxisAngle(SIDE, -0.22 * pull);
+      pose.eye.addVectors(pose.look, AT);
+    }
 
     // where the looked-at point sits on screen
     const pf = planetFrame(w);
@@ -408,6 +430,86 @@ function FarStars() {
   );
 }
 
+/* The first frame draws every part of the scene, hidden or out of shot,
+   once. A shader is compiled the first time something drawn with it is
+   drawn, and on Windows that compile is slow; left alone, the parts that
+   start hidden (the supernova, the black hole, the stations) each compiled
+   the moment the scroll first reached them, and held the scroll there.
+   The first frame is drawn before the scene is shown (it fades in once a
+   frame has landed) and, on a first visit, before the intro film starts,
+   so its cost goes where nobody is looking. After it, everything is put
+   back as it was. Mounted last, so it has the frame's final say. */
+function WarmUp() {
+  const done = useRef(false);
+  useFrame(({ scene }) => {
+    if (done.current) return;
+    done.current = true;
+    const kept: [THREE.Object3D, boolean, boolean][] = [];
+    scene.traverse((o) => {
+      kept.push([o, o.visible, o.frustumCulled]);
+      o.visible = true;
+      o.frustumCulled = false;
+    });
+    const after = scene.onAfterRender;
+    scene.onAfterRender = function (...args: Parameters<THREE.Scene["onAfterRender"]>) {
+      scene.onAfterRender = after;
+      for (const [o, visible, culled] of kept) {
+        o.visible = visible;
+        o.frustumCulled = culled;
+      }
+      after.apply(scene, args);
+    };
+  });
+  return null;
+}
+
+/* ── resolution ─────────────────────────────────────────────────────────────
+   How sharp the scene is drawn follows the machine, judged where the scene
+   is heaviest: the work flight, its planets filling the screen. Judged on
+   the hero instead (which is light, and runs at full speed on nearly
+   anything), the scene used to sharpen itself there and then fly the
+   planets at 40 frames a second. Every couple of seconds of the flight, a
+   step down if the frames came slower than 60 a second, a step up if they
+   came easily with room to spare; never above the screen's own sharpness,
+   and never back up after a step down, so it can't see-saw. The choice is
+   kept for the next visit. */
+const DPR_KEY = "scene-dpr";
+const JUDGE_S = 1.6;
+function Resolution({ levels, at, onChange }: { levels: number[]; at: number; onChange: (i: number) => void }) {
+  const run = useRef({ time: 0, frames: 0 });
+  const fell = useRef(false);
+  const level = useRef(at);
+  useEffect(() => {
+    level.current = at;
+  }, [at]);
+  useFrame((_, delta) => {
+    const r = run.current;
+    const work = boxOf("work");
+    const h = window.innerHeight;
+    // only while the planets have the screen, and only on running frames
+    if (!work || work.top > 0 || work.bottom < h || delta > 0.25) {
+      r.time = r.frames = 0;
+      return;
+    }
+    r.time += delta;
+    r.frames++;
+    if (r.time < JUDGE_S) return;
+    const each = r.time / r.frames;
+    r.time = r.frames = 0;
+    const i = level.current;
+    let next = i;
+    if (each > 1 / 54 && i > 0) {
+      next = i - 1;
+      fell.current = true;
+    } else if (each < 1 / 59 && i < levels.length - 1 && !fell.current) next = i + 1;
+    if (next === i) return;
+    level.current = next;
+    writeStore("local", DPR_KEY, String(levels[next]));
+    onChange(next);
+  });
+  return null;
+}
+
 export default function Universe({
   held = false,
   launched = true,
@@ -465,11 +567,27 @@ export default function Universe({
   }, [still]);
 
   const phone = typeof window !== "undefined" && window.innerWidth < 768;
-  /* Resolution follows the machine. It starts modest, steps up while frames
-     come easily and back down when they don't: a full-screen scene at 1.5x on
-     an integrated laptop GPU is the difference between a flight and a
-     slideshow, and a sharp still frame is worth less than a smooth one. */
-  const [dpr, setDpr] = useState(phone ? 1 : 1.25);
+  /* Resolution follows the machine (see Resolution): a full-screen scene at
+     1.5x on an integrated laptop GPU is the difference between a flight and
+     a slideshow, and a sharp still frame is worth less than a smooth one.
+     Never sharper than the screen itself: on a screen of one device pixel
+     per CSS pixel, 1.5 drew more than twice the pixels anyone could see.
+     A phone never goes below its CSS pixels, though: its screen packs about
+     three device pixels into each, so a scene drawn at 0.75 was stretched
+     four times over and fine relief came out in squares. */
+  const screen = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+  const levels = useMemo(
+    () => [...new Set((phone ? [1, 1.5, 2] : [1, 1.25, 1.5]).map((k) => Math.min(screen, k)))],
+    [phone, screen],
+  );
+  const [level, setLevel] = useState(() => {
+    const kept = Number(readStore("local", DPR_KEY));
+    const start = levels.indexOf(kept);
+    if (start >= 0) return start;
+    // a first visit starts one step down from the sharpest
+    return Math.max(0, Math.min(levels.length - 1, 1));
+  });
+  const dpr = levels[Math.min(level, levels.length - 1)];
 
   return (
     <div
@@ -497,12 +615,8 @@ export default function Universe({
             canvas.addEventListener("webglcontextrestored", () => window.clearTimeout(wait));
           }}
         >
-          <PerformanceMonitor
-            onIncline={() => setDpr(phone ? 1.25 : 1.5)}
-            onDecline={() => setDpr(phone ? 0.75 : 1)}
-            flipflops={3}
-            onFallback={() => setDpr(phone ? 0.75 : 1)}
-          />
+          <Resolution levels={levels} at={level} onChange={setLevel} />
+          <TextureUploader />
           <FirstFrame onReady={onReady} />
           <Rig still={still} />
           {still && <Settle />}
@@ -514,6 +628,7 @@ export default function Universe({
           {!still && <BlackHole />}
           {!still && <Warp />}
           <FarStars />
+          <WarmUp />
         </Canvas>
       </div>
     </div>

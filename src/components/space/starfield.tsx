@@ -35,6 +35,8 @@ type Star = {
   r: number;
   alpha: number;
   color: string;
+  /** the colour as a whole style, parsed once rather than every frame */
+  rgb: string;
   twinkle: number;
   phase: number;
 };
@@ -230,6 +232,7 @@ export function Starfield() {
           r: Math.min(2.3, Math.max(0.45, (5.8 - mag) * 0.36)),
           alpha: Math.min(1, Math.max(0.28, 0.3 + (5.5 - mag) * 0.16)),
           color: starTint(STARS[i + 3]),
+          rgb: `rgb(${starTint(STARS[i + 3])})`,
           // bright stars hold steadier; faint ones flicker more
           twinkle: 0.6 + Math.random() * 2.2,
           phase: Math.random() * Math.PI * 2,
@@ -334,7 +337,8 @@ export function Starfield() {
           const y = py(s.x, s.y);
           if (x < -4 || y < -4 || x > w + 4 || y > h + 4) continue;
           const pulse = reduced ? 1 : 0.72 + 0.28 * Math.sin((t / 900) * s.twinkle + s.phase);
-          ctx.fillStyle = `rgba(${s.color},${s.alpha * pulse * fade})`;
+          ctx.globalAlpha = s.alpha * pulse * fade;
+          ctx.fillStyle = s.rgb;
           if (s.r < 0.9) {
             // sub-pixel stars: a square is indistinguishable and far cheaper
             ctx.fillRect(x - s.r, y - s.r, s.r * 2, s.r * 2);
@@ -344,6 +348,8 @@ export function Starfield() {
             ctx.fill();
           }
         }
+
+        ctx.globalAlpha = 1;
 
         /* The named stars blink — a bright flash with a soft accent glow and a
            four-point glint, each on its own beat — so the ones that answer a

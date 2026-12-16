@@ -1,123 +1,394 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useScrollLock } from "@/lib/use-scroll-lock";
 import { sound } from "@/lib/sound";
-import { grainTile, paintGalaxy, paintNebula, paintPlanet, paintRing, paintRock } from "./space/film-textures";
 import { readStore, writeStore } from "@/lib/storage";
+import { HERO_PULL, heroSpot, heroStarRadius, measureSettled } from "@/lib/hero-spot";
 
-/* ── first visit: the Big Bang ─────────────────────────────────────────────
-   A short film, started by the visitor, on one canvas, full frame.
+/* ── first visit: the name, made of light ───────────────────────────────────
+   It starts on its own, the moment the page loads: no doors, no choice.
 
-     before     black, a single point of light breathing in the dark, the
-                name at the top, and two doors beneath it: begin with sound,
-                or in silence (the silent one opens itself when its ring
-                closes). The choice is the trigger.
-     the charge a second of tension: light falls in toward the point from
-                every side, faster as it nears, the point flickers and
-                brightens, the frame starts to tremble, and in the last
-                instant it pulls itself in to a pinpoint
-     the bang   one blinding white instant; a fireball that cools from white
-                through yellow and orange to red; thousands of embers thrown
-                out in three dimensions, slowed by drag and cooling as they
-                go; one soft ripple of light; a cloud of hot gas left behind
-     voyage     the stars come out as points, and the camera cruises past
-                the worlds one at a time, each growing out of the distance
-                and passing close: a red desert world, an asteroid belt, a
-                ringed giant, an ice world with its moon
-     arrival    the jump: the stars stretch into lines for the first time, a
-                warm sun dead ahead swells, the name lands, and its light
-                hands over to the hero, whose star ignites (see solar-system)
+     the point   black, and one point of light, breathing
+     the galaxy  it gives way, and a galaxy unfurls out of it, seen tilted:
+                 a warm golden core, two blue-white arms wound round it,
+                 knots of pink where stars are being born, a violet haze,
+                 the inner parts turning faster than the outer
+     the name    light streams out of the galaxy into the letters of the
+                 name, filling it left to right, each mote on a curved path
+                 through depth, while the camera swings round and pushes
+                 through the galaxy, which falls away behind. As the light
+                 settles, the letters resolve into solid type, left to right,
+                 and a sweep of light passes over them
+     landing     the name glides, whole, to the hero's own name, at its size
+                 and place; light peels off it and spirals into a single
+                 point where the hero's star is, which flares, and the film
+                 lifts off a page already in place (the scene's camera takes
+                 the shot from there: see hero-spot)
 
-   The worlds are painted procedurally (space/film-textures) while the point
-   breathes, so nothing hitches once it starts. Everything holds an x, y, z,
-   is projected through x/z and rolled for the bank. Title cards write
-   themselves in letter by letter, driven from the frame loop.
+   Every mote is one vertex. Its whole path, from the point to the disc to
+   the name to the hero, is worked out in the vertex shader from the clock,
+   so a frame costs the processor a handful of numbers whatever the count,
+   and a slow machine draws fewer frames, never a slower film.
 
-   Once per browser session. After the click, any key, wheel or tap skips to
-   the site, and the end is on a timer, so a throttled tab still gets there.
-   Browsers only allow sound after a gesture, which is why the choice comes
-   first: the click that starts the film is the one that unlocks the audio. */
+   Sound is off unless the visitor turns it on (the toggle in the corner);
+   browsers only allow it after a press anyway. Any key, wheel or tap skips.
+   Once per browser session. */
 
-/* Every time below is real ms from the click. */
-/** the point gathers itself; the bang lands here */
-const CHARGE_MS = 1000;
-/** stars come out as the fireball fades */
-const VOYAGE_MS = 1700;
-/** the last acceleration toward the destination */
-const JUMP_MS = 6000;
-/** the destination's light fills the frame */
-const ARRIVE_MS = 7000;
-const FILM_MS = 7350;
-const FADE_MS = 600;
-/** left alone at the doors, the silent one opens itself */
-const DOORS_AUTO_MS = 6000;
+/* Every time below is ms from the start. */
+/** the point gives way */
+const BURST_MS = 650;
+/** the light starts to leave the galaxy for the name */
+const STREAM_MS = 2000;
+/** the letters resolve into solid type, from the left, over REVEAL_SPAN */
+const REVEAL_MS = 3200;
+const REVEAL_SPAN = 900;
+/** the name is whole and lit: a sweep of light passes over it */
+const HOLD_MS = 4700;
+/** the name lets go: it glides to the hero's name, its light to the star */
+const LAND_MS = 5600;
+/** how long the glide to the hero's name takes */
+const GLIDE_MS = 1150;
+/** at the landing the film's dark clears off the page over this long, so
+    the hero's star, and its planets launching into orbit, are seen whole */
+const CLEAR_MS = 900;
+/** the page is told the film is over (its planets launch) this long into
+    the landing */
+const BOOT_AFTER_LAND_MS = 450;
+const FILM_MS = LAND_MS + 1800;
+const FADE_MS = 500;
+/** how long the point may breathe, waiting for the web fonts and for the
+    scene behind to be built, before the film starts anyway */
+const READY_WAIT_MS = 1600;
 
-/* Title cards: up long enough to read whatever the pictures are doing. */
-const CARDS = [
-  { text: "Then, everything.", from: 1350, to: 2550 },
-  { text: "Across a hundred billion stars,", from: 2850, to: 4250 },
-  { text: "to one small corner of space.", from: 4450, to: 5750 },
-];
-/** the end card */
-const CREDIT: [number, number] = [5800, 6950];
-
-const DEPTH = 2600;
-const FOV = 380;
-/** brightness of each ember, making up for there being fewer of them */
-const SPARK_GAIN = 1.25;
+/** the name's width, in the film's own units */
+const NAME_W = 2;
+/** how far the camera is from the name once it is whole */
+const DIST = 2.4;
 
 type RGB = [number, number, number];
-type Star = { x: number; y: number; z: number; ci: number };
-type Ember = { dx: number; dy: number; dz: number; s: number; size: number; life: number };
-type Inflow = { a: number; r0: number; delay: number };
-type Rock = { x: number; y: number; z: number; r: number; spin: number; rot: number; sprite: number };
-type World = { key: "desert" | "giant" | "ice"; x: number; y: number; z: number; r: number; glow: RGB };
-
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const smooth = (t: number) => t * t * (3 - 2 * t);
-const rgba = (c: RGB, a: number) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
-
-/** Ship speed, in depth units per ms: still through the bang, a steady
- *  cruise past the worlds, then the jump. */
-function speedAt(t: number) {
-  if (t < 1500) return 0;
-  if (t < 2300) return smooth((t - 1500) / 800) * 0.55;
-  if (t < JUMP_MS) return 0.55;
-  if (t < ARRIVE_MS) return 0.55 + ((t - JUMP_MS) / (ARRIVE_MS - JUMP_MS)) ** 2 * 6;
-  return 6.55 * Math.max(0, 1 - (t - ARRIVE_MS) / 500) + 0.3;
+const easeOut = (t: number) => 1 - (1 - t) ** 3;
+/** a colour from the page's own theme */
+function themeRGB(name: string, fallback: RGB): RGB {
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const m = /^#([0-9a-f]{6})$/i.exec(v);
+  if (!m) return fallback;
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
-/** distance flown by time t, integrated once, so where everything is depends
- *  only on the clock and never on how many frames a slow machine drew */
-const TRAVEL = (() => {
-  const out = [0];
-  let d = 0;
-  for (let t = 10; t <= FILM_MS + FADE_MS + 20; t += 10) {
-    d += speedAt(t - 5) * 10;
-    out.push(d);
+
+/* ── the motes ──────────────────────────────────────────────────────────────
+   kind 0  part of the name: settles into the letters, then gives way to
+           the solid type
+   kind 1  the same, and at the landing peels off the name and falls into
+           the hero's star
+   kind 2  a far star, sitting still in the dark behind it all
+   kind 3  the galaxy only: never leaves it, and fades as the camera
+           pushes through */
+
+const VERT = /* glsl */ `
+  attribute vec3 aName;
+  attribute vec2 aLand;
+  attribute vec4 aSeed;
+  attribute float aKind;
+
+  uniform float uT;
+  uniform vec2 uView;
+  uniform float uF;
+  uniform float uYaw;
+  uniform float uPitch;
+  uniform float uDist;
+  uniform vec2 uCenter;
+  uniform vec2 uStar;
+  uniform float uSize;
+  uniform float uDpr;
+  uniform vec3 uAccent;
+  /** the galaxy's brightness: less where it is drawn small and its light
+      piles up (a phone) */
+  uniform float uGal;
+  /** the film clearing off the page at the landing, 0–1 */
+  uniform float uClear;
+  /** the glow pass: the same motes, bigger and faint (0 for the motes) */
+  uniform float uGlow;
+
+  varying float vA;
+  varying vec3 vC;
+
+  const float NAME_W = ${NAME_W.toFixed(1)};
+  const float PI = 3.14159265;
+
+  vec2 project(vec3 p, out float depth) {
+    float cy = cos(uYaw), sy = sin(uYaw);
+    vec3 q = vec3(p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy);
+    float cp = cos(uPitch), sp = sin(uPitch);
+    q = vec3(q.x, q.y * cp - q.z * sp, q.y * sp + q.z * cp);
+    depth = max(0.2, uDist - q.z);
+    return uCenter + vec2(q.x, -q.y) * uF / depth;
   }
-  return out;
-})();
-function travelAt(t: number) {
-  const i = Math.max(0, t) / 10;
-  const a = Math.min(TRAVEL.length - 1, Math.floor(i));
-  const b = Math.min(TRAVEL.length - 1, a + 1);
-  return TRAVEL[a] + (TRAVEL[b] - TRAVEL[a]) * (i - a);
+
+  float ss(float a, float b, float x) { return smoothstep(a, b, x); }
+  float hash(float n) { return fract(sin(n) * 43758.5453); }
+
+  /* A place in a galaxy for a mote, from its seeds, and its colour and
+     brightness: a warm bulge; two logarithmic arms, golden near the core and
+     blue-white further out, studded with clumps of pink; a faint violet haze
+     between them. The inner parts turn faster than the outer. eb unfurls it
+     from the point. Seen tilted, and turned a little off level. */
+  vec3 galaxy(vec4 sd, float eb, float t, out vec3 c, out float lit, out float r) {
+    float g1 = max(1e-4, hash(sd.x * 91.7 + sd.y * 13.1));
+    float g2 = hash(sd.z * 57.3 + sd.w * 7.7);
+    vec2 gn = sqrt(-2.0 * log(g1)) * vec2(cos(6.2832 * g2), sin(6.2832 * g2));
+    float pick = sd.w;
+    float ang;
+    float thick;
+    if (pick < 0.17) {
+      // the bulge
+      r = abs(gn.x) * 0.085 + 0.004;
+      ang = sd.y * 6.2832;
+      thick = 0.06;
+      c = mix(vec3(1.0, 0.78, 0.5), vec3(1.0, 0.94, 0.82), sd.z);
+      lit = 1.25;
+    } else if (pick < 0.85) {
+      // the arms
+      float arm = step(0.5, fract(pick * 7.13)) * PI;
+      float knot = fract(pick * 31.7);
+      vec2 nudge = vec2(0.0);
+      if (knot < 0.07) {
+        // a knot where stars are being born: a small round clump on the arm
+        float k = floor(sd.z * 13.0);
+        r = 0.28 + (k + 0.5) / 13.0 * 0.64;
+        ang = arm + log(r / 0.07) * 2.35 + (hash(k + arm) - 0.5) * 0.22;
+        nudge = gn * 0.016;
+        c = mix(vec3(1.0, 0.42, 0.7), vec3(0.95, 0.55, 1.0), hash(k * 3.1 + arm));
+        lit = 1.45;
+      } else {
+        r = 0.07 + pow(sd.z, 0.9) * 0.93;
+        ang = arm + log(r / 0.07) * 2.35 + gn.x * (0.1 + 0.2 * r);
+        c = mix(vec3(1.0, 0.86, 0.66), vec3(0.6, 0.76, 1.0), smoothstep(0.08, 0.5, r));
+        c = mix(c, vec3(0.82, 0.92, 1.0), step(0.93, sd.y) * 0.8);
+        lit = 1.0;
+      }
+      thick = 0.03;
+      // (knots are scattered round their centre, not along the arm)
+      ang += 0.0;
+      r = length(vec2(cos(ang) * r, sin(ang) * r) + nudge);
+      ang = atan(sin(ang) * r + nudge.y, cos(ang) * r + nudge.x);
+    } else {
+      // the haze between the arms
+      r = pow(sd.z, 0.65) * 1.05;
+      ang = sd.y * 6.2832;
+      thick = 0.05;
+      c = mix(vec3(0.55, 0.62, 0.95), vec3(0.78, 0.7, 1.0), sd.x * 0.6);
+      lit = 0.3;
+    }
+    // turning, faster inside; and swirling open as it unfurls
+    ang += t * 0.00038 / (0.18 + r) + (1.0 - eb) * 2.2;
+    float rad = r * eb;
+    vec3 p = vec3(cos(ang) * rad, sin(ang) * rad, gn.y * thick * eb);
+    // tilted away, and turned off level
+    p = vec3(p.x, p.y * 0.46 - p.z * 0.89, p.y * 0.89 + p.z * 0.46);
+    float tc = cos(-0.32), ts = sin(-0.32);
+    return vec3(p.x * tc - p.y * ts, p.x * ts + p.y * tc, p.z) * 1.08;
+  }
+
+  void main() {
+    float t = uT;
+    float depth;
+    vec2 s;
+    float size;
+    float a = 1.0;
+    vec3 col = vec3(1.0);
+
+    if (aKind > 1.5 && aKind < 2.5) {
+      // a far star: comes out of the dark and twinkles, moving only as the
+      // camera swings
+      s = project(aName, depth);
+      a = ss(0.0, 900.0, t - aSeed.x * 600.0) * (0.35 + 0.65 * aSeed.y) * (0.75 + 0.25 * sin(t * 0.003 + aSeed.z * 40.0)) * 0.55;
+      size = (0.8 + aSeed.z * 1.2) * uDpr;
+      a *= 1.0 - uClear;
+      col = aSeed.w < 0.2 ? vec3(1.0, 0.82, 0.62) : aSeed.w < 0.45 ? vec3(0.7, 0.8, 1.0) : vec3(1.0);
+    } else {
+      // the galaxy, as this mote's place in it
+      float b0 = ${BURST_MS.toFixed(1)} + aSeed.x * 220.0;
+      float b = ss(b0, b0 + 1300.0 + aSeed.y * 350.0, t);
+      float eb = 1.0 - pow(1.0 - b, 3.0);
+      vec3 gcol;
+      float glit;
+      float gr;
+      vec3 disc = galaxy(aSeed, eb, t, gcol, glit, gr);
+      float born = ss(b0 - 40.0, b0 + 200.0, t);
+
+      if (aKind > 2.5) {
+        // the galaxy only: as the camera pushes through, it grows past the
+        // frame and falls away
+        float through = ss(${STREAM_MS.toFixed(1)} + 100.0, ${STREAM_MS.toFixed(1)} + 1400.0, t);
+        disc *= 1.0 + through * 0.45;
+        disc.z += through * 0.35;
+        s = project(disc, depth);
+        size = uSize * uDpr * (${DIST.toFixed(1)} / depth) * (0.45 + aSeed.y * 0.6) * (glit > 1.2 ? 1.25 : 1.0);
+        col = gcol;
+        a = born * glit * 0.62 * uGal * (1.0 - through) * (1.0 - through) * (0.85 + 0.15 * sin(t * 0.004 + aSeed.w * 50.0));
+      } else {
+        // the name, measured across: the letters fill from the left
+        float u = aName.x / NAME_W + 0.5;
+
+        // out of the galaxy into the letters, each on a curve through depth
+        float f0 = ${STREAM_MS.toFixed(1)} + u * 700.0 + aSeed.w * 420.0;
+        float f = ss(f0, f0 + 1200.0, t);
+        vec3 p = mix(disc, aName, f);
+        float arc = sin(f * PI);
+        p.z += arc * (0.16 + aSeed.z * 0.2);
+        p.y += arc * (aSeed.x - 0.5) * 0.1;
+
+        s = project(p, depth);
+        size = uSize * uDpr * (${DIST.toFixed(1)} / depth) * mix(0.8, 1.0, f);
+
+        // the solid type takes over from the motes, from the left
+        float rv = ${REVEAL_MS.toFixed(1)} + u * ${REVEAL_SPAN.toFixed(1)};
+        float held = 1.0 - ss(rv, rv + 400.0, t);
+
+        if (aKind > 0.5) {
+          // at the landing, light peels off the name and spirals into the
+          // star, faster as it nears
+          float l0 = ${LAND_MS.toFixed(1)} + 60.0 + aSeed.x * 380.0 + u * 160.0;
+          float l = ss(l0, l0 + 1150.0, t);
+          vec2 d = s - uStar;
+          float turn = l * l * 3.2 * (aSeed.z > 0.5 ? 1.0 : -1.0);
+          float c = cos(turn), sn = sin(turn);
+          d = vec2(d.x * c - d.y * sn, d.x * sn + d.y * c);
+          s = uStar + d * (1.0 - smoothstep(0.0, 1.0, l));
+          size *= 1.0 - l * 0.55;
+          // lit again as it leaves, swallowed as it arrives
+          held = max(held, ss(0.0, 0.12, l) * (1.0 - ss(0.86, 1.0, l)) * 0.55);
+        }
+
+        // light: the galaxy's own colours, cooling to a clear white touched
+        // with the site's colour in the name
+        vec3 named = mix(vec3(1.0), uAccent, 0.15 + aSeed.z * 0.25);
+        col = mix(gcol, named, ss(0.0, 0.7, f));
+        a = born * held * mix(glit * uGal, 1.0, f) * (aKind < 0.5 ? 0.9 : 0.75) * (0.85 + 0.15 * sin(t * 0.004 + aSeed.w * 50.0));
+        // brighter in flight than at rest, so the streams read
+        a *= 1.0 + arc * 0.5;
+      }
+    }
+
+    vA = a * mix(1.0, 0.07, uGlow);
+    vC = col;
+    gl_PointSize = max(1.0, size * mix(1.0, 5.0, uGlow));
+    // gone (the galaxy fallen away, a mote given way to the solid name):
+    // not drawn at all, rather than drawn and thrown away pixel by pixel
+    if (a < 0.002) gl_PointSize = 0.0;
+    gl_Position = vec4(s.x / uView.x * 2.0 - 1.0, 1.0 - s.y / uView.y * 2.0, 0.0, 1.0);
+  }
+`;
+
+const FRAG = /* glsl */ `
+  precision mediump float;
+  varying float vA;
+  varying vec3 vC;
+  void main() {
+    vec2 d = gl_PointCoord - 0.5;
+    float a = exp(-dot(d, d) * 12.8) * vA;
+    if (a < 0.003) discard;
+    gl_FragColor = vec4(vC * a, a);
+  }
+`;
+
+/* The name, drawn once in the hero's own face and sampled into points: each
+   point's place across and down the word (0–1) puts it in the film's name
+   and on the hero's, so the two line up glyph for glyph. */
+function sampleName(text: string, look: CSSStyleDeclaration | null, count: number) {
+  const size = 180;
+  const heroSize = look ? parseFloat(look.fontSize) || size : size;
+  const c = document.createElement("canvas");
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return null;
+  const font = `${look?.fontWeight || 600} ${size}px ${look?.fontFamily || "sans-serif"}`;
+  const spacing = ((look ? parseFloat(look.letterSpacing) : 0) || 0) * (size / heroSize);
+  const fit = () => {
+    ctx.font = font;
+    (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = `${spacing}px`;
+  };
+  fit();
+  const m = ctx.measureText(text);
+  const ascent = m.fontBoundingBoxAscent || size * 0.9;
+  const descent = m.fontBoundingBoxDescent || size * 0.25;
+  const w = Math.ceil(m.width);
+  const h = Math.ceil(ascent + descent);
+  c.width = w;
+  c.height = h;
+  fit(); // resizing the canvas resets its state
+  ctx.fillStyle = "#fff";
+  ctx.fillText(text, 0, ascent);
+  const data = ctx.getImageData(0, 0, w, h).data;
+  const inked: number[] = [];
+  for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) if (data[(y * w + x) * 4 + 3] > 140) inked.push(x, y);
+  const n = inked.length / 2;
+  if (!n) return null;
+  const u = new Float32Array(count);
+  const v = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    const k = Math.floor(Math.random() * n);
+    u[i] = (inked[k * 2] + Math.random() * 2) / w;
+    v[i] = (inked[k * 2 + 1] + Math.random() * 2) / h;
+  }
+  // how much of the word's box is ink, for sizing the motes
+  return { u, v, aspect: h / w, ink: (n * 4) / (w * h) };
 }
 
-type Phase = "idle" | "doors" | "film" | "exit" | "gone";
+function compile(gl: WebGLRenderingContext, type: number, src: string) {
+  const sh = gl.createShader(type);
+  if (!sh) return null;
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    if (process.env.NODE_ENV !== "production") console.error(gl.getShaderInfoLog(sh));
+    return null;
+  }
+  return sh;
+}
+
+type Phase = "idle" | "film" | "exit" | "gone";
 
 export function Preloader() {
   const [phase, setPhase] = useState<Phase>("idle");
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const cardRef = useRef<HTMLParagraphElement>(null);
-  const creditRef = useRef<HTMLDivElement>(null);
-  /** when the visitor chose (performance.now()); null while at the doors */
-  const launchedAt = useRef<number | null>(null);
-  const begin = useRef<(withSound: boolean) => void>(() => {});
+  const pointRef = useRef<HTMLDivElement>(null);
+  const flareRef = useRef<HTMLDivElement>(null);
+  const flareAt = useRef<HTMLDivElement>(null);
+  const roleRef = useRef<HTMLParagraphElement>(null);
+  const nameRef = useRef<HTMLDivElement>(null);
+  const nameInk = useRef<HTMLSpanElement>(null);
+  const nameSheen = useRef<HTMLSpanElement>(null);
+  const nameCover = useRef<HTMLSpanElement>(null);
   const finish = useRef<() => void>(() => {});
+  const boot = useRef<() => void>(() => {});
+  const filmRef = useRef<HTMLDivElement>(null);
+  const soundOn = useSyncExternalStore(
+    (fn) => sound.subscribe(fn),
+    () => sound.on,
+    () => false,
+  );
 
-  useScrollLock(phase === "doors" || phase === "film");
+  useScrollLock(phase === "film");
+
+  /* The page keeps a scrollbar's room even while it is locked (globals.css),
+     and the browser paints that strip above everything, so a full-frame film
+     would stop short of the right edge. The room is let go while the film
+     owns the screen and given back as it fades, when the page behind is
+     still covered (the film measures the page as it will be then: see
+     measureSettled). */
+  useEffect(() => {
+    if (phase !== "film") return;
+    const root = document.documentElement;
+    const before = root.style.scrollbarGutter;
+    root.style.scrollbarGutter = "auto";
+    return () => {
+      root.style.scrollbarGutter = before;
+    };
+  }, [phase]);
 
   /* Both branches set state on mount, and that is the only shape this can
      take: the server has no session and always renders the cover, so the
@@ -130,63 +401,40 @@ export function Preloader() {
       sound.resumeIfWanted();
       return;
     }
-    setPhase("doors");
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const timers: ReturnType<typeof setTimeout>[] = [];
     let ended = false;
-
+    let told = false;
+    // the page is told the film is over: the hero launches its planets
+    boot.current = () => {
+      if (told) return;
+      told = true;
+      writeStore("session", "booted", "1");
+      window.dispatchEvent(new CustomEvent("boot-complete"));
+    };
     finish.current = () => {
       if (ended) return;
       ended = true;
       timers.forEach(clearTimeout);
       writeStore("session", "booted", "1");
       setPhase("exit");
-      // the hero launches its planets on boot-complete; announced part way
-      // through the fade so the launch is seen rather than played behind the film
-      timers.push(setTimeout(() => window.dispatchEvent(new CustomEvent("boot-complete")), FADE_MS * 0.45));
-      timers.push(setTimeout(() => setPhase("gone"), FADE_MS + 80));
+      delete document.documentElement.dataset.filming;
+      // played through, the page was told at the landing; skipped, it is
+      // told part way through the fade, so the launch is seen rather than
+      // played behind it
+      timers.push(setTimeout(() => boot.current(), FADE_MS * 0.45));
+      // taken down once the hero's planets have settled into orbit:
+      // tearing down the film's canvas mid-launch made the launch stutter
+      // (it is invisible and lets every press through meanwhile)
+      timers.push(setTimeout(() => setPhase("gone"), FADE_MS + 2200));
     };
-
-    begin.current = (withSound: boolean) => {
-      if (launchedAt.current !== null || ended) return;
-      timers.forEach(clearTimeout);
-      timers.length = 0;
-      if (withSound) {
-        sound.enable();
-        // a low swell under the charge, cut off by the boom
-        sound.charge(CHARGE_MS / 1000);
-      }
-      if (reduced) {
-        finish.current();
-        return;
-      }
-      launchedAt.current = performance.now();
-      setPhase("film");
-      // the boom lands with the white-out, the rush of air with the jump
-      if (withSound) {
-        timers.push(setTimeout(() => sound.bang(), CHARGE_MS - 20));
-        timers.push(setTimeout(() => sound.whoosh((ARRIVE_MS - JUMP_MS) / 1000 + 0.5), JUMP_MS));
-      }
-      timers.push(setTimeout(() => finish.current(), FILM_MS));
-    };
-
-    timers.push(setTimeout(() => begin.current(false), DOORS_AUTO_MS));
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) finish.current();
+    else setPhase("film");
     return () => timers.forEach(clearTimeout);
   }, []);
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  // at the doors, the keyboard picks one
-  useEffect(() => {
-    if (phase !== "doors") return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Enter") begin.current(true);
-      else if (e.key === "Escape" || e.key === " ") begin.current(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [phase]);
-
-  // once it is rolling, anything that says "I'm here for the site" ends it early
+  // once it is rolling, anything that says "I'm here for the site" ends it
+  // (the sound toggle excepted: it stops its own press from getting here)
   useEffect(() => {
     if (phase !== "film") return;
     const skip = () => finish.current();
@@ -195,665 +443,339 @@ export function Preloader() {
     return () => SKIP.forEach((type) => window.removeEventListener(type, skip));
   }, [phase]);
 
-  const rolling = phase === "doors" || phase === "film" || phase === "exit";
+  const rolling = phase === "film";
 
   useEffect(() => {
     if (!rolling) return;
     const canvas = canvasRef.current;
-    const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx) return;
+    // with alpha: at the landing the film's dark clears and its light is laid
+    // over the page itself
+    const gl = canvas?.getContext("webgl", { antialias: false, alpha: true, powerPreference: "high-performance" });
+    if (!canvas || !gl) {
+      finish.current();
+      return;
+    }
 
     let raf = 0;
     let cancelled = false;
+    const timers: ReturnType<typeof setTimeout>[] = [];
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // the canvas's own box, not the window's: where a scrollbar keeps its
+    // gutter, the window is wider than the frame the film is shown in
+    const w = canvas.clientWidth || window.innerWidth;
+    const h = canvas.clientHeight || window.innerHeight;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
 
-    // a phone gets the same film with fewer particles and smaller textures
-    const small = w < 700;
-    const scale = small ? 0.55 : 1;
-    const cx = w / 2;
-    const cy = h / 2;
-    const spread = Math.max(w, h) * 1.5;
-    const rnd = (a: number, b: number) => a + Math.random() * (b - a);
-
-    const WHITE: RGB = [240, 246, 255];
-    const ICE: RGB = [165, 243, 252];
-    /* stars come in the colours of their temperatures, from blue-white to
-       orange, not in the site's accent colours */
-    const STAR_COLORS: RGB[] = [WHITE, [196, 214, 255], [255, 238, 214], [255, 206, 158]];
-
-    /* Thousands of stars and sparks, each building its own colour string
-       and setting its own style, were the heaviest thing in the film, and
-       they peaked at the bang. They are sorted instead into buckets by
-       colour, alpha and width, in steps too fine to see, so each style is
-       built and set once per bucket rather than once per line. */
-    const A_STEPS = 12;
-    const W_STEP = 0.4;
-    const lines = new Map<number, number[]>();
-    const dots = new Map<number, number[]>();
-    const bucketKey = (ci: number, alpha: number, width: number) => {
-      const ai = Math.round(clamp01(alpha) * A_STEPS);
-      if (ai === 0) return -1;
-      const wi = Math.max(1, Math.min(15, Math.round(width / W_STEP)));
-      return ((ci * (A_STEPS + 1) + ai) << 4) | wi;
+    // the name's centre, a little above the middle of the frame
+    const center = { x: w / 2, y: h * 0.45 };
+    const place = (el: HTMLElement | null, x: number, y: number) => {
+      if (el) el.style.translate = `${x}px ${y}px`;
     };
-    const decode = (key: number) => {
-      const rest = key >> 4;
-      const ai = rest % (A_STEPS + 1);
-      return { ci: (rest - ai) / (A_STEPS + 1), alpha: ai / A_STEPS, width: (key & 15) * W_STEP };
-    };
-    const addTo = (m: Map<number, number[]>, key: number) => {
-      let a = m.get(key);
-      if (!a) m.set(key, (a = []));
-      return a;
-    };
-    /* Each line is still its own small stroke. Merging a bucket into one
-       path was tried and measured: the graphics chip then rasterises one
-       screen-sized shape full of crossings per bucket, which halved the frame
-       rate at the bang. */
-    const flushLines = (colors: RGB[]) => {
-      for (const [key, xy] of lines) {
-        const { ci, alpha, width } = decode(key);
-        ctx.strokeStyle = rgba(colors[ci], alpha);
-        ctx.lineWidth = width;
-        for (let i = 0; i < xy.length; i += 4) {
-          ctx.beginPath();
-          ctx.moveTo(xy[i], xy[i + 1]);
-          ctx.lineTo(xy[i + 2], xy[i + 3]);
-          ctx.stroke();
-        }
-      }
-      lines.clear();
-    };
-    const flushDots = (colors: RGB[]) => {
-      for (const [key, xy] of dots) {
-        const { ci, alpha, width: size } = decode(key);
-        ctx.fillStyle = rgba(colors[ci], alpha);
-        for (let i = 0; i < xy.length; i += 2) ctx.fillRect(xy[i] - size / 2, xy[i + 1] - size / 2, size, size);
-      }
-      dots.clear();
-    };
+    place(pointRef.current, center.x, center.y);
 
-    // ── textures, painted while the opening plays ──
-    const tex: {
-      remnant?: HTMLCanvasElement;
-      desert?: HTMLCanvasElement;
-      giant?: HTMLCanvasElement;
-      ice?: HTMLCanvasElement;
-      ring?: HTMLCanvasElement;
-      galaxy?: HTMLCanvasElement;
-      rocks: HTMLCanvasElement[];
-      nebula: HTMLCanvasElement[];
-    } = { rocks: [], nebula: [] };
-    const grain = ctx.createPattern(grainTile(), "repeat");
-    const P = small ? 220 : 320;
-    // in the order the voyage first needs them (nebulae in the colours real
-    // ones glow in: hydrogen red, oxygen teal, starlight reflected blue), so anything still unpainted
-    // after the bang is the thing furthest down the road
-    const jobs: { gen: Generator<void, HTMLCanvasElement>; done: (c: HTMLCanvasElement) => void }[] = [
-      // the cloud the bang leaves, hot gas glowing orange and red
-      { gen: paintNebula(small ? 200 : 260, [255, 150, 70], [190, 50, 36], 5), done: (c) => (tex.remnant = c) },
-      { gen: paintNebula(small ? 200 : 280, [222, 72, 84], [64, 176, 196], 3), done: (c) => tex.nebula.push(c) },
-      { gen: paintGalaxy(small ? 200 : 280), done: (c) => (tex.galaxy = c) },
-      { gen: paintNebula(small ? 200 : 280, [86, 124, 210], [198, 92, 124], 7), done: (c) => tex.nebula.push(c) },
-      { gen: paintPlanet("desert", P), done: (c) => (tex.desert = c) },
-      { gen: paintNebula(small ? 200 : 280, [228, 122, 92], [86, 168, 190], 11), done: (c) => tex.nebula.push(c) },
-      ...[1, 2, 3, 4, 5, 6, 7].map((s) => ({ gen: paintRock(small ? 72 : 96, s), done: (c: HTMLCanvasElement) => tex.rocks.push(c) })),
-      { gen: paintPlanet("giant", small ? 260 : 380), done: (c) => (tex.giant = c) },
-      { gen: paintRing(small ? 300 : 440), done: (c) => (tex.ring = c) },
-      { gen: paintPlanet("ice", small ? 180 : 260), done: (c) => (tex.ice = c) },
-    ];
-    const pump = (budget: number) => {
-      const until = performance.now() + budget;
-      while (jobs.length && performance.now() < until) {
-        const step = jobs[0].gen.next();
-        if (step.done) {
-          jobs[0].done(step.value);
-          jobs.shift();
-        }
-      }
-    };
-
-    // the field the camera flies through: points of light, most white, the
-    // rest the colours of their temperatures
-    const stars: Star[] = Array.from({ length: Math.round(1500 * scale) }, () => ({
-      x: rnd(-spread, spread),
-      y: rnd(-spread, spread),
-      z: rnd(1, DEPTH),
-      ci: Math.random() < 0.6 ? 0 : 1 + ((Math.random() * 3) | 0),
-    }));
-
-    // before the bang: light falling inward to the point from every side
-    const inflow: Inflow[] = Array.from({ length: Math.round(260 * scale) }, () => ({
-      a: rnd(0, Math.PI * 2),
-      r0: Math.max(w, h) * rnd(0.35, 0.85),
-      delay: rnd(0, CHARGE_MS * 0.55),
-    }));
-
-    // the bang: embers on a sphere, each its own speed, size and lifetime
-    const embers: Ember[] = Array.from({ length: Math.round(1500 * scale) }, () => {
-      const u = rnd(-1, 1);
-      const th = rnd(0, Math.PI * 2);
-      const r = Math.sqrt(1 - u * u);
-      return {
-        dx: r * Math.cos(th),
-        dy: u,
-        dz: r * Math.sin(th),
-        s: Math.pow(Math.random(), 0.6),
-        // most fine, a few big glowing chunks
-        size: 0.6 + Math.pow(Math.random(), 3) * 2.8,
-        life: rnd(700, 2100),
-      };
-    });
-    /* matter cools the way hot things do: white, yellow, orange, red, gone */
-    const COOL: RGB[] = [
-      [255, 252, 244],
-      [255, 238, 200],
-      [255, 214, 140],
-      [255, 180, 92],
-      [255, 140, 60],
-      [232, 96, 42],
-      [186, 58, 30],
-      [120, 34, 22],
-    ];
-
-    /* The worlds are placed by when they pass: each is put where, at the
-       moment it slips out of frame, it is close (zEnd) and at a chosen place
-       on screen at a chosen size. Until then it grows out of the distance,
-       one at a time, each with its own moment. */
-    const place = (tPass: number, zEnd: number, sx: number, sy: number, screenR: number) => ({
-      x: (sx * w * zEnd) / FOV,
-      y: (sy * h * zEnd) / FOV,
-      z: travelAt(tPass) + zEnd,
-      r: (screenR * zEnd) / FOV,
-    });
-    const worlds: World[] = [
-      { key: "desert", glow: [255, 170, 120], ...place(3400, 150, 0.62, -0.12, h * 0.36) },
-      { key: "giant", glow: [240, 214, 170], ...place(5100, 170, -0.6, 0.2, h * 0.3) },
-      { key: "ice", glow: ICE, ...place(5950, 220, 0.5, -0.34, h * 0.13) },
-    ];
-    // an asteroid belt between the first two worlds: a scatter of small rocks
-    // and a handful of big ones passing close enough to flinch at
-    const rocks: Rock[] = [
-      ...Array.from({ length: Math.round(34 * scale) }, (_, i) => {
-        const a = rnd(0, Math.PI * 2);
-        const rad = rnd(0.2, 0.95);
-        const zEnd = rnd(90, 420);
-        const r = 6 + Math.random() ** 2 * 26;
-        return { ...place(rnd(3300, 4800), zEnd, Math.cos(a) * rad * 0.8, Math.sin(a) * rad * 0.6, 1), r, spin: rnd(-0.0012, 0.0012), rot: rnd(0, Math.PI * 2), sprite: i % 7 };
-      }),
-      ...[
-        [3600, -0.55, 0.3, 46],
-        [3900, 0.6, 0.38, 38],
-        [4200, -0.5, -0.4, 52],
-        [4450, 0.55, -0.3, 34],
-        [4700, 0.2, 0.55, 42],
-      ].map(([tp, sx, sy, r], i) => ({ ...place(tp, 80, sx, sy, 1), r, spin: 0.0006 * (i % 2 ? 1 : -1), rot: i, sprite: i })),
-    ];
-    // the destination: a sun, dead ahead, reached at ARRIVE
-    const destination = { x: 0, y: 0, z: travelAt(ARRIVE_MS) + 30 };
-
-    let last = performance.now();
-    let prevTravel = 0;
-    /** the film's clock, for the few things drawn outside draw() */
-    let nowT = 0;
-
-    /** camera: its drift, the bank, the shake */
-    let roll = 0;
-    let shakeX = 0;
-    let shakeY = 0;
-    let camX = 0;
-    let camY = 0;
-    const project = (x: number, y: number, z: number) => {
-      const k = FOV / z;
-      const sx = (x - camX) * k;
-      const sy = (y - camY) * k;
-      const c = Math.cos(roll);
-      const s = Math.sin(roll);
-      return { x: cx + sx * c - sy * s + shakeX, y: cy + sx * s + sy * c + shakeY, k };
-    };
-
-    const drawWorld = (wd: World, x: number, y: number, r: number, alpha: number) => {
-      const t = tex[wd.key];
-      if (!t || r < 0.8 || alpha <= 0) return;
-      ctx.globalAlpha = alpha;
-      // a thin haze of atmosphere on the lit limb only (light from the upper left)
-      if (wd.key !== "ice") {
-        const lx = x - r * 0.1;
-        const ly = y - r * 0.08;
-        const a = ctx.createRadialGradient(lx, ly, r * 0.97, lx, ly, r * 1.09);
-        a.addColorStop(0, rgba(wd.glow, 0.22));
-        a.addColorStop(1, rgba(wd.glow, 0));
-        ctx.fillStyle = a;
-        ctx.beginPath();
-        ctx.arc(lx, ly, r * 1.09, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      const ring = wd.key === "giant" ? tex.ring : undefined;
-      const tilt = -0.32 + roll;
-      const drawRingHalf = (back: boolean) => {
-        if (!ring) return;
-        const R = r * 2.3;
-        ctx.save();
-        ctx.translate(x, y);
-        ctx.rotate(tilt);
-        ctx.scale(1, 0.26);
-        ctx.beginPath();
-        if (back) ctx.rect(-R, -R, R * 2, R);
-        else ctx.rect(-R, 0, R * 2, R);
-        ctx.clip();
-        ctx.drawImage(ring, -R, -R, R * 2, R * 2);
-        ctx.restore();
-      };
-      drawRingHalf(true);
-      ctx.drawImage(t, x - r, y - r, r * 2, r * 2);
-      drawRingHalf(false);
-      if (wd.key === "ice") {
-        // its moon, small and grey, lit from the same side
-        const m = 0.6 + nowT * 0.0004;
-        const mr = r * 0.22;
-        const mx = x + Math.cos(m) * r * 1.9;
-        const my = y + Math.sin(m) * r * 0.5;
-        const mg = ctx.createRadialGradient(mx - mr * 0.45, my - mr * 0.4, mr * 0.05, mx, my, mr);
-        mg.addColorStop(0, "rgba(214,218,226,1)");
-        mg.addColorStop(0.55, "rgba(96,102,116,1)");
-        mg.addColorStop(1, "rgba(6,8,12,1)");
-        ctx.fillStyle = mg;
-        ctx.beginPath();
-        ctx.arc(mx, my, mr, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-    };
-
-    let cardIndex = -1;
-    const setCard = (t: number) => {
-      const el = cardRef.current;
-      if (!el) return;
-      const i = CARDS.findIndex((c) => t >= c.from && t <= c.to);
-      if (i !== cardIndex) {
-        cardIndex = i;
-        el.replaceChildren();
-        if (i >= 0) {
-          // one span per letter, each rising out of a blur a beat after the last
-          [...CARDS[i].text].forEach((ch, k) => {
-            const span = document.createElement("span");
-            span.className = "film-letter";
-            span.style.setProperty("--i", String(k));
-            span.textContent = ch === " " ? " " : ch;
-            el.appendChild(span);
-          });
-        }
-      }
-      if (i < 0) return;
-      const out = clamp01((CARDS[i].to - t) / 320);
-      el.style.opacity = String(out);
-      el.style.letterSpacing = `${(1 - out) * 0.12}em`;
-    };
-
-    const draw = (now: number) => {
+    const start = async () => {
+      // the name is drawn in the hero's own face, so it waits for the fonts;
+      // and the scene behind is built (its shaders compiled) while the point
+      // breathes, rather than in a stall halfway through the film
+      const sceneReady = new Promise<void>((r) => window.addEventListener("scene-ready", () => r(), { once: true }));
+      await Promise.race([Promise.all([document.fonts?.ready, sceneReady]), new Promise((r) => setTimeout(r, READY_WAIT_MS))]);
       if (cancelled) return;
-      // t is real ms since the click; at the doors the clock waits at zero,
-      // with only the point breathing
-      const at = launchedAt.current;
-      const t = at === null ? 0 : Math.max(0, now - at);
-      nowT = t;
-      const dt = Math.min(48, Math.max(0, now - last));
-      last = now;
-      // book the next frame first: a drawing error then costs one frame, not the film
-      if (t < FILM_MS + FADE_MS) raf = requestAnimationFrame(draw);
-      else return;
-      /* The dark opening draws almost nothing, so that is where the worlds are
-         painted, with most of each frame to spare. Anything a slow machine has
-         not finished by the bang gets a thin slice per frame after it. */
-      pump(t < CHARGE_MS ? 12 : 3);
-      const travelled = travelAt(t);
-      const moved = Math.max(0, travelled - prevTravel);
-      prevTravel = travelled;
-      const age = t - CHARGE_MS;
+      if (pointRef.current) pointRef.current.style.animation = "none";
 
-      // ── cards, credits ──
-      setCard(t);
-      if (creditRef.current) {
-        const c = clamp01((t - CREDIT[0]) / 500) * (1 - clamp01((t - CREDIT[1] + 350) / 350));
-        creditRef.current.style.opacity = String(c);
-        creditRef.current.style.transform = `scale(${0.96 + c * 0.04})`;
-        creditRef.current.style.letterSpacing = `${0.6 - c * 0.6}em`;
+      const target = document.getElementById("hero-name");
+      const look = target ? getComputedStyle(target) : null;
+      const small = w < 700;
+      const count = small ? 3800 : 8000;
+      const sample = sampleName("Asad Shah", look, count);
+      if (!sample) {
+        finish.current();
+        return;
       }
+      // where the hero writes its name, and where its star is, as the page
+      // will be laid out once the film lifts
+      const land = target
+        ? measureSettled(() => {
+            const r = document.createRange();
+            r.selectNodeContents(target);
+            return r.getBoundingClientRect();
+          })
+        : null;
+      const spot = heroSpot(w, h);
+      const star = { x: spot.x * w, y: spot.y * h, r: heroStarRadius(spot, HERO_PULL) };
 
-      // ── camera: a slow bank and drift through the voyage, easing back to
-      // dead ahead for the jump; a shake that sways rather than buzzes ──
-      const cruise = clamp01((t - VOYAGE_MS) / 1200) * (1 - clamp01((t - JUMP_MS + 600) / 900));
-      roll = Math.sin(Math.max(0, t - VOYAGE_MS) * 0.0005) * 0.07 * cruise;
-      camX = Math.sin(Math.max(0, t - VOYAGE_MS) * 0.0004) * 0.06 * spread * cruise;
-      camY = Math.sin(Math.max(0, t - VOYAGE_MS) * 0.0003 + 1.2) * 0.025 * spread * cruise;
-      const charge = clamp01(t / CHARGE_MS);
-      const shake = age > 0 ? 20 * Math.exp(-age / 260) : charge * charge * 3;
-      const jumpShake = t > JUMP_MS ? clamp01((t - JUMP_MS) / 1000) * 2.5 : 0;
-      shakeX = (shake + jumpShake) * 0.5 * (Math.sin(now * 0.083 + 1.3) * 0.65 + Math.sin(now * 0.131) * 0.35);
-      shakeY = (shake + jumpShake) * 0.5 * (Math.sin(now * 0.071) * 0.6 + Math.sin(now * 0.157 + 2.1) * 0.4);
+      // the lens: the whole name spans most of the frame, never too tall
+      const nameW = Math.min(w * 0.84, h * 1.5, 1080);
+      const focal = (nameW * DIST) / NAME_W;
+      const nameH = nameW * sample.aspect;
+      // motes as big as the ink allows: solid letters, not a scatter
+      const perMote = (nameW * nameH * sample.ink) / count;
+      const size = Math.min(3.6, Math.max(1.5, Math.sqrt(perMote) * 2));
 
-      ctx.globalCompositeOperation = "source-over";
-      ctx.fillStyle = "#020309";
-      ctx.fillRect(0, 0, w, h);
-
-      // ── the point in the dark, and the charge ──
-      if (age < 160) {
-        const breathe = 0.6 + Math.sin(now * 0.0026) * 0.4;
-        // the last moment before: it pulls itself in to a pinpoint, brighter
-        const implode = clamp01((t - (CHARGE_MS - 150)) / 150);
-        const flicker = at === null ? 1 : 0.85 + Math.sin(now * 0.09) * 0.1 + Math.sin(now * 0.23) * 0.05;
-        const rr = (2 + breathe * 2.2 + charge * charge * 16) * (1 - implode * 0.8);
-        const px = cx + shakeX;
-        const py = cy + shakeY;
-        const g = ctx.createRadialGradient(px, py, 0, px, py, rr * 7);
-        g.addColorStop(0, rgba(WHITE, Math.min(1, 0.9 * flicker + implode * 0.1)));
-        g.addColorStop(0.18, rgba([200, 226, 255], (0.3 + charge * 0.5) * flicker));
-        g.addColorStop(1, rgba([120, 170, 255], 0));
-        ctx.globalCompositeOperation = "lighter";
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(px, py, rr * 7, 0, Math.PI * 2);
-        ctx.fill();
-        // light falling in to it, faster the closer it gets
-        if (at !== null && age < 0) {
-          ctx.lineCap = "round";
-          for (const f of inflow) {
-            const p = clamp01((t - f.delay) / (CHARGE_MS - 60 - f.delay));
-            if (p <= 0 || p >= 1) continue;
-            const d = f.r0 * (1 - p * p);
-            // a streak that lengthens as it speeds up, but never reaches back
-            // past where it came from, and that is swallowed as it arrives
-            const len = Math.min(d * 0.35, 2 + p * f.r0 * 0.07);
-            const swallow = clamp01((d - 6) / 60);
-            const ca = Math.cos(f.a);
-            const sa = Math.sin(f.a);
-            const key = bucketKey(0, (0.12 + p * 0.7) * clamp01(p * 6) * swallow, 0.6 + p * 1.1);
-            if (key >= 0) addTo(lines, key).push(px + ca * (d + len), py + sa * (d + len), px + ca * d, py + sa * d);
+      const stars = small ? 220 : 420;
+      // the galaxy's own motes, which never leave it
+      const galaxyOnly = small ? 2600 : 7000;
+      const lit = count + galaxyOnly;
+      const total = lit + stars;
+      const aName = new Float32Array(total * 3);
+      const aLand = new Float32Array(total * 2);
+      const aSeed = new Float32Array(total * 4);
+      const aKind = new Float32Array(total);
+      for (let i = 0; i < total; i++) {
+        for (let k = 0; k < 4; k++) aSeed[i * 4 + k] = Math.random();
+        if (i >= count && i < lit) {
+          aKind[i] = 3;
+        } else if (i < count) {
+          const u = sample.u[i];
+          const v = sample.v[i];
+          aName[i * 3] = (u - 0.5) * NAME_W;
+          aName[i * 3 + 1] = (0.5 - v) * NAME_W * sample.aspect;
+          aName[i * 3 + 2] = (Math.random() - 0.5) * 0.05;
+          // a third of the light goes to the star; with no hero name to land
+          // on, all of it does
+          aKind[i] = !land || Math.random() < 0.32 ? 1 : 0;
+          if (land) {
+            aLand[i * 2] = land.left + u * land.width;
+            aLand[i * 2 + 1] = land.top + v * land.height;
           }
-          flushLines([[214, 230, 255]]);
+        } else {
+          // far stars, on a shell behind the name
+          const th = Math.random() * Math.PI * 2;
+          const r = 3 + Math.random() * 4;
+          aName[i * 3] = Math.cos(th) * r * 1.6;
+          aName[i * 3 + 1] = Math.sin(th) * r * 0.9;
+          aName[i * 3 + 2] = -2 - Math.random() * 6;
+          aKind[i] = 2;
         }
-        ctx.globalCompositeOperation = "source-over";
       }
 
-      // ── the voyage: the sky behind, the stars, the worlds ──
-      const born = clamp01((t - VOYAGE_MS + 400) / 1000);
-      if (born > 0) {
-        // nebulae far behind everything: barely moving, never the whole frame
-        ctx.globalCompositeOperation = "screen";
-        const neb = [
-          { i: 1, x: 0.2, y: 0.3, r: 0.55, a: 0.32 },
-          { i: 2, x: 0.84, y: 0.74, r: 0.5, a: 0.26 },
-        ];
-        for (const n of neb) {
-          const img = tex.nebula[n.i];
-          if (!img) continue;
-          const grow = 1 + travelled * 0.00004;
-          const rr = Math.max(w, h) * n.r * grow;
-          const nx = cx + (n.x * w - cx) * grow + shakeX;
-          const ny = cy + (n.y * h - cy) * grow + shakeY;
-          ctx.globalAlpha = n.a * born * (1 - clamp01((t - JUMP_MS) / 700));
-          ctx.drawImage(img, nx - rr, ny - rr, rr * 2, rr * 2);
-        }
-        // a spiral galaxy, very far: it stays small and in its corner
-        if (tex.galaxy) {
-          const gs = Math.min(w, h) * 0.17;
-          ctx.save();
-          ctx.translate(w * 0.17 + shakeX, h * 0.2 + shakeY);
-          ctx.rotate(roll - 0.35);
-          ctx.scale(1, 0.42);
-          ctx.rotate(t * 0.00006);
-          ctx.globalAlpha = 0.5 * born * (1 - clamp01((t - JUMP_MS) / 500));
-          ctx.drawImage(tex.galaxy, -gs / 2, -gs / 2, gs, gs);
-          ctx.restore();
-        }
-        ctx.globalAlpha = 1;
+      const vs = compile(gl, gl.VERTEX_SHADER, VERT);
+      const fs = compile(gl, gl.FRAGMENT_SHADER, FRAG);
+      const prog = gl.createProgram();
+      if (!vs || !fs || !prog) {
+        finish.current();
+        return;
+      }
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+        finish.current();
+        return;
+      }
+      gl.useProgram(prog);
+      const attr = (name: string, data: Float32Array, n: number) => {
+        const loc = gl.getAttribLocation(prog, name);
+        if (loc < 0) return;
+        gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+        gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, n, gl.FLOAT, false, 0, 0);
+      };
+      attr("aName", aName, 3);
+      attr("aLand", aLand, 2);
+      attr("aSeed", aSeed, 4);
+      attr("aKind", aKind, 1);
+      const U = (name: string) => gl.getUniformLocation(prog, name);
+      const uT = U("uT");
+      const uYaw = U("uYaw");
+      const uPitch = U("uPitch");
+      const uDist = U("uDist");
+      const uGlow = U("uGlow");
+      const uClear = U("uClear");
+      gl.uniform2f(U("uView"), w, h);
+      gl.uniform1f(U("uF"), focal);
+      gl.uniform2f(U("uCenter"), center.x, center.y);
+      gl.uniform2f(U("uStar"), star.x, star.y);
+      gl.uniform1f(U("uSize"), size);
+      gl.uniform1f(U("uDpr"), dpr);
+      // the galaxy is drawn about as wide as the name: on a narrow screen
+      // its motes crowd into a smaller patch, so each gives less light
+      gl.uniform1f(U("uGal"), Math.min(1, Math.max(0.45, nameW / 900)));
+      const accent = themeRGB("--accent", [34, 211, 238]);
+      gl.uniform3f(U("uAccent"), accent[0] / 255, accent[1] / 255, accent[2] / 255);
+      // light adds up: where the streams cross they glow
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
 
-        // stars: points that drift outward as they near; only in the jump do
-        // they stretch into lines
-        ctx.globalCompositeOperation = "lighter";
-        ctx.lineCap = "round";
-        for (const st of stars) {
-          let z = st.z - travelled;
-          if (z < 1) {
-            // passed: send it back to the far end
-            const laps = Math.ceil((1 - z) / DEPTH);
-            st.z += laps * DEPTH;
-            st.x = rnd(-spread, spread);
-            st.y = rnd(-spread, spread);
-            z = st.z - travelled;
-            continue;
+      /* The name as solid type, in the hero's own face, laid exactly over
+         the motes' name; at the landing it glides onto the hero's name.
+         Measured once, unscaled; after that only its transform changes. */
+      const nm = nameRef.current;
+      const ink = nameInk.current;
+      let glide: null | { ox: number; oy: number; w: number; from: [number, number, number]; to: [number, number, number] | null } = null;
+      if (nm && ink && look) {
+        nm.style.fontFamily = look.fontFamily;
+        nm.style.fontWeight = look.fontWeight;
+        nm.style.fontSize = look.fontSize;
+        nm.style.letterSpacing = look.letterSpacing;
+        nm.style.lineHeight = look.lineHeight;
+        const box = nm.getBoundingClientRect();
+        const rg = document.createRange();
+        rg.selectNodeContents(ink);
+        const r = rg.getBoundingClientRect();
+        if (r.width > 0) {
+          const ox = r.left - box.left;
+          const oy = r.top - box.top;
+          const k1 = nameW / r.width;
+          const from: [number, number, number] = [center.x - nameW / 2 - ox * k1, center.y - (r.height * k1) / 2 - oy * k1, k1];
+          const k2 = land ? land.width / r.width : 0;
+          const to: [number, number, number] | null = land ? [land.left - ox * k2, land.top - oy * k2, k2] : null;
+          glide = { ox, oy, w: r.width, from, to };
+          nm.style.transform = `translate(${from[0]}px, ${from[1]}px) scale(${k1})`;
+          // the panel: clear for its first soft stretch, then the film's dark
+          const soft = r.width * 0.09;
+          const cover = nameCover.current;
+          if (cover) {
+            cover.style.background = `linear-gradient(90deg, transparent 0, #020309 ${(soft * 2).toFixed(1)}px)`;
+            cover.style.transform = `translateX(${(ox - soft * 3 - 90).toFixed(1)}px)`;
           }
-          const p = project(st.x, st.y, z);
-          if (p.x < -60 || p.x > w + 60 || p.y < -60 || p.y > h + 60) continue;
-          const fade = Math.min(1, (DEPTH - z) / (DEPTH * 0.4)) * born;
-          const size = Math.min(2.6, 0.5 + p.k * 1.1);
-          const q = project(st.x, st.y, z + moved);
-          const len = Math.hypot(p.x - q.x, p.y - q.y);
-          if (len < 2) {
-            const key = bucketKey(st.ci, fade * 0.9, size);
-            if (key >= 0) addTo(dots, key).push(p.x, p.y);
-          } else {
-            const key = bucketKey(st.ci, fade * 0.8, size * 0.8);
-            if (key >= 0) addTo(lines, key).push(q.x, q.y, p.x, p.y);
+          nm.style.opacity = "1";
+        }
+      }
+      let named = 0;
+      let woke = false;
+
+      // the role sits under the name while it is whole
+      if (roleRef.current) roleRef.current.style.top = `${center.y + nameH * 0.62}px`;
+      place(flareAt.current, star.x, star.y);
+      const flareSize = star.r * 2;
+
+      const t0 = performance.now();
+      // for stepping the film frame by frame while developing
+      if (process.env.NODE_ENV !== "production") (window as unknown as { __introT0: number }).__introT0 = t0;
+      let cued = 0;
+      // the end is on a timer too, so a throttled tab still gets there
+      timers.push(setTimeout(() => finish.current(), FILM_MS + 400));
+
+      const draw = (now: number) => {
+        if (cancelled) return;
+        const t = now - t0;
+        if (t < FILM_MS + FADE_MS) raf = requestAnimationFrame(draw);
+        if (t >= FILM_MS) finish.current();
+
+        // the camera: swung round and low at first, settling square-on to
+        // the name as it pushes in; by the landing it no longer matters
+        const settle = easeOut(clamp01(t / (HOLD_MS + 200)));
+        // the landing: the dark clears off the page, the page is told (its
+        // planets launch into orbit, in view), and the hero's own name is
+        // held back until the film's lands on it
+        const clear = smooth(clamp01((t - LAND_MS - 450) / CLEAR_MS));
+        gl.uniform1f(uClear, clear);
+        if (filmRef.current) filmRef.current.style.backgroundColor = `rgba(2, 3, 9, ${(1 - clear).toFixed(3)})`;
+        // (only on a change: touching the root's attributes makes the browser
+        // look over the styles of the whole page)
+        const filming = t >= LAND_MS && t < LAND_MS + GLIDE_MS;
+        if (filming !== "filming" in document.documentElement.dataset) {
+          if (filming) document.documentElement.dataset.filming = "1";
+          else delete document.documentElement.dataset.filming;
+        }
+        if (t >= LAND_MS + BOOT_AFTER_LAND_MS) boot.current();
+        // the scene behind wakes while the name holds still (see hero)
+        if (!woke && t >= HOLD_MS - 150) {
+          woke = true;
+          window.dispatchEvent(new CustomEvent("scene-wake"));
+        }
+        gl.uniform1f(uT, t);
+        gl.uniform1f(uYaw, 0.62 * (1 - settle));
+        gl.uniform1f(uPitch, 0.32 * (1 - settle));
+        gl.uniform1f(uDist, DIST + 1.3 * (1 - settle));
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        // a soft glow under the motes, so the letters read as light rather
+        // than a scatter of grains; then the motes themselves
+        gl.uniform1f(uGlow, 1);
+        gl.drawArrays(gl.POINTS, 0, lit);
+        gl.uniform1f(uGlow, 0);
+        gl.drawArrays(gl.POINTS, 0, total);
+
+        // the solid name: revealed from the left as the motes settle (a soft
+        // edge, matched to where the motes give way), lit by a sweep, then
+        // gliding onto the hero's name
+        if (nm && glide) {
+          if (t >= REVEAL_MS - 300 && named === 0) named = 1;
+          if (named === 1) {
+            const edge = (t - 150 - REVEAL_MS) / REVEAL_SPAN;
+            const soft = glide.w * 0.09;
+            const x = glide.ox + edge * glide.w;
+            const cover = nameCover.current;
+            if (cover) cover.style.transform = `translateX(${Math.max(glide.ox - soft * 3 - 90, x - soft).toFixed(1)}px)`;
+            if (edge > 1.3) {
+              named = 2;
+              if (cover) cover.style.display = "none";
+            }
+          }
+          if (named === 2 && t >= HOLD_MS) {
+            named = 3;
+            nameSheen.current?.classList.add("is-lit");
+          }
+          if (named === 3 && t >= LAND_MS) {
+            named = 4;
+            if (!glide.to) nm.style.opacity = "0";
+          }
+          // landed: the hero's own name is under it now; it fades off it
+          if (named === 4 && t >= LAND_MS + GLIDE_MS) {
+            named = 5;
+            // (after the hero's name has faded up under it: two half-faded
+            // copies would dip)
+            nm.style.transition = "opacity 0.3s ease 0.7s";
+            nm.style.opacity = "0";
+          }
+          if (named === 4 && glide.to) {
+            const g = clamp01((t - LAND_MS) / GLIDE_MS);
+            const e = g < 0.5 ? 4 * g * g * g : 1 - (-2 * g + 2) ** 3 / 2;
+            const [x0, y0, k0] = glide.from;
+            const [x1, y1, k1] = glide.to;
+            // a slight lift on the way, so it flies rather than slides
+            const lift = Math.sin(e * Math.PI) * -18;
+            nm.style.transform = `translate(${x0 + (x1 - x0) * e}px, ${y0 + (y1 - y0) * e + lift}px) scale(${k0 + (k1 - k0) * e})`;
           }
         }
-        flushDots(STAR_COLORS);
-        flushLines(STAR_COLORS);
-        ctx.globalCompositeOperation = "source-over";
 
-        // worlds and rocks, far to near
-        type Body = { z: number; draw: () => void };
-        const bodies: Body[] = [];
-        for (const wd of worlds) {
-          const z = wd.z - travelled;
-          // each comes out of the dark only once it is near enough to be its
-          // own moment, not a cluster of discs waiting in the distance
-          if (z < 25 || z > 1450) continue;
-          bodies.push({
-            z,
-            draw: () => {
-              const p = project(wd.x, wd.y, z);
-              drawWorld(wd, p.x, p.y, wd.r * p.k, clamp01((1450 - z) / 450) * Math.min(1, z / 60) * born);
-            },
-          });
+        // the point, breathing, then giving way
+        if (pointRef.current) {
+          const pop = clamp01((t - BURST_MS + 80) / 220);
+          const k = t < BURST_MS ? (0.8 + Math.sin(t * 0.008) * 0.2) * (0.6 + clamp01(t / BURST_MS) * 0.6) : 1.2 + pop * 2.6;
+          pointRef.current.style.scale = String(k);
+          pointRef.current.style.opacity = String(1 - smooth(clamp01((t - BURST_MS) / 420)));
         }
-        for (const rk of rocks) {
-          const z = rk.z - travelled;
-          if (z < 8 || z > 1800) continue;
-          bodies.push({
-            z,
-            draw: () => {
-              const sprite = tex.rocks[rk.sprite % Math.max(1, tex.rocks.length)];
-              if (!sprite) return;
-              rk.rot += rk.spin * dt;
-              const p = project(rk.x, rk.y, z);
-              const rr = rk.r * p.k;
-              if (rr < 0.7 || p.x < -rr * 2 || p.x > w + rr * 2 || p.y < -rr * 2 || p.y > h + rr * 2) return;
-              ctx.globalAlpha = clamp01((1800 - z) / 600) * Math.min(1, z / 30);
-              ctx.save();
-              ctx.translate(p.x, p.y);
-              ctx.rotate(rk.rot);
-              ctx.drawImage(sprite, -rr, -rr, rr * 2, rr * 2);
-              ctx.restore();
-              ctx.globalAlpha = 1;
-            },
-          });
+        // the role, while the name is whole
+        if (roleRef.current) {
+          const r = clamp01((t - HOLD_MS + 300) / 550) * (1 - clamp01((t - LAND_MS + 100) / 300));
+          roleRef.current.style.opacity = String(r);
+          roleRef.current.style.letterSpacing = `${0.62 - r * 0.12}em`;
         }
-        bodies.sort((a, b) => b.z - a.z).forEach((b) => b.draw());
-      }
-
-      // ── the destination: a sun, dead ahead ──
-      {
-        const z = Math.max(20, destination.z - travelled);
-        const p = project(destination.x, destination.y, z);
-        const power = clamp01((t - 4300) / 900);
-        if (power > 0) {
-          // it swells steadily through the jump rather than all at the end
-          const near = clamp01((t - JUMP_MS + 300) / (ARRIVE_MS - JUMP_MS + 300));
-          // the disc itself never grows past a fifth of the screen: closer
-          // than that it would fill the frame with flat white
-          const sR = Math.min(40 * p.k * (1 + near * near * 3.5), Math.min(w, h) * 0.2);
-          // its glare stays a glow round the sun, never a sheet over the frame
-          const bloom = Math.min(Math.max(w, h) * 0.8, 10 + sR * 7);
-          ctx.globalCompositeOperation = "lighter";
-          const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, bloom);
-          g.addColorStop(0, rgba([255, 255, 255], power));
-          g.addColorStop(clamp01(sR / bloom), rgba([255, 246, 228], 0.95 * power));
-          g.addColorStop(clamp01((sR / bloom) * 2.2 + 0.05), rgba([255, 214, 160], 0.24 * power));
-          g.addColorStop(1, rgba([255, 180, 120], 0));
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, bloom, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.globalCompositeOperation = "source-over";
+        // the star taking the light in: it swells as the last of it
+        // arrives, flares, and settles to the size of the hero's star
+        if (flareRef.current) {
+          const fill = smooth(clamp01((t - LAND_MS - 350) / 950));
+          const flash = Math.exp(-(((t - LAND_MS - 1300) / 220) ** 2));
+          const d = flareSize * (1 + flash * 1.6) * (0.5 + fill * 0.5);
+          flareRef.current.style.opacity = String(Math.min(1, fill * 0.85 + flash));
+          flareRef.current.style.width = `${d}px`;
+          flareRef.current.style.height = `${d}px`;
         }
-      }
-
-      // ── the bang ──
-      if (age > 0 && age < 3000) {
-        // what it leaves: a cloud of hot gas, swelling and going dark
-        const gas = tex.remnant;
-        if (gas && age > 60) {
-          const g = clamp01((age - 60) / 350) * (1 - clamp01((age - 700) / 1700));
-          if (g > 0) {
-            const rr = Math.max(w, h) * (0.16 + age / 2400);
-            ctx.save();
-            ctx.globalCompositeOperation = "screen";
-            ctx.translate(cx + shakeX, cy + shakeY);
-            ctx.rotate(age * 0.0001);
-            ctx.globalAlpha = g * 0.9;
-            ctx.drawImage(gas, -rr, -rr, rr * 2, rr * 2);
-            ctx.rotate(2.1);
-            ctx.scale(-1, 1);
-            ctx.globalAlpha = g * 0.5;
-            ctx.drawImage(gas, -rr * 0.75, -rr * 0.75, rr * 1.5, rr * 1.5);
-            ctx.restore();
-          }
+        // sound, only if the visitor has turned it on
+        if (cued < 1 && t >= BURST_MS) {
+          cued = 1;
+          sound.bang();
         }
-        // the fireball: a white-hot core that swells and cools, and goes out
-        if (age < 1700) {
-          const cool = clamp01(age / 1300);
-          const core = COOL[Math.min(COOL.length - 1, Math.floor(cool * (COOL.length - 1)))];
-          const fr = Math.min(w, h) * (0.06 + 0.4 * (1 - Math.exp(-age / 320)));
-          const fa = (1 - clamp01(age / 1700)) ** 1.5;
-          ctx.globalCompositeOperation = "lighter";
-          const fg = ctx.createRadialGradient(cx + shakeX, cy + shakeY, 0, cx + shakeX, cy + shakeY, fr);
-          fg.addColorStop(0, rgba(core, 0.95 * fa));
-          fg.addColorStop(0.3, rgba(core, 0.5 * fa));
-          fg.addColorStop(1, rgba(core, 0));
-          ctx.fillStyle = fg;
-          ctx.fillRect(cx + shakeX - fr, cy + shakeY - fr, fr * 2, fr * 2);
+        if (cued < 2 && t >= LAND_MS + 200) {
+          cued = 2;
+          sound.whoosh(0.9);
         }
-        // one soft ripple of light running out, gone in half a second
-        if (age < 600) {
-          const rr = age * 2.4;
-          const band = 90 + age * 0.2;
-          const a = 0.09 * (1 - age / 600) ** 2;
-          const inner = Math.max(0, rr - band);
-          const g = ctx.createRadialGradient(cx + shakeX, cy + shakeY, inner, cx + shakeX, cy + shakeY, rr + band);
-          g.addColorStop(0, "rgba(255,240,220,0)");
-          g.addColorStop(clamp01((rr - inner) / (rr + band - inner)), `rgba(255,240,220,${a})`);
-          g.addColorStop(1, "rgba(255,240,220,0)");
-          ctx.globalCompositeOperation = "lighter";
-          ctx.fillStyle = g;
-          ctx.fillRect(cx + shakeX - rr - band, cy + shakeY - rr - band, (rr + band) * 2, (rr + band) * 2);
-        }
-        // the embers: thrown out hard, slowed by drag, cooling as they go;
-        // each drawn as its own short trail, which shortens as it slows
-        if (age < 2200) {
-          const reach = Math.max(w, h) * 1.1;
-          const at = (a: number, s: number) => reach * s * (1 - Math.exp(-Math.max(0, a) / 340));
-          ctx.globalCompositeOperation = "lighter";
-          ctx.lineCap = "round";
-          for (const e of embers) {
-            const heat = age / e.life;
-            if (heat >= 1) continue;
-            const r = at(age, e.s);
-            // a trail of the last 9ms: a scratch while it is fast, a glowing
-            // point once drag has slowed it
-            const r0 = at(age - 9, e.s);
-            const z1 = Math.max(60, 700 + e.dz * r * 0.9);
-            const z0 = Math.max(60, 700 + e.dz * r0 * 0.9);
-            const k1 = 700 / z1;
-            const k0 = 700 / z0;
-            const x1 = cx + e.dx * r * k1 + shakeX;
-            const y1 = cy + e.dy * r * k1 * 0.85 + shakeY;
-            const x0 = cx + e.dx * r0 * k0 + shakeX;
-            const y0 = cy + e.dy * r0 * k0 * 0.85 + shakeY;
-            const ci = Math.min(COOL.length - 1, Math.floor(heat * COOL.length));
-            const alpha = SPARK_GAIN * (1 - heat) ** 1.2 * (0.45 + (1 - e.s) * 0.55);
-            const key = bucketKey(ci, alpha, e.size * Math.min(2.2, 0.6 + k1 * 0.8));
-            if (key >= 0) addTo(lines, key).push(x0, y0, x1, y1);
-          }
-          flushLines(COOL);
-        }
-        ctx.globalCompositeOperation = "source-over";
-      }
-
-      // a vignette, for the lens
-      const vg = ctx.createRadialGradient(cx, cy, Math.min(w, h) * 0.35, cx, cy, Math.max(w, h) * 0.75);
-      vg.addColorStop(0, "rgba(0,0,0,0)");
-      vg.addColorStop(1, "rgba(0,0,0,0.5)");
-      ctx.fillStyle = vg;
-      ctx.fillRect(0, 0, w, h);
-
-      // film grain, shifted every frame so it crawls like stock
-      if (grain) {
-        ctx.save();
-        ctx.globalCompositeOperation = "overlay";
-        ctx.globalAlpha = 0.06;
-        ctx.translate(Math.random() * 192, Math.random() * 192);
-        ctx.fillStyle = grain;
-        ctx.fillRect(-192, -192, w + 192, h + 192);
-        ctx.restore();
-      }
-
-      // the white-out, last, so nothing dims it: one blinding instant across
-      // the whole frame, then glare that draws back into the centre (a
-      // uniform fade reads as grey fog, not as light)
-      if (age > 0 && age < 420) {
-        const all = (1 - clamp01(age / 110)) ** 2;
-        if (all > 0) {
-          ctx.fillStyle = `rgba(255,255,255,${all})`;
-          ctx.fillRect(0, 0, w, h);
-        }
-        const glare = (1 - age / 420) ** 2;
-        const gr = Math.max(w, h) * (0.75 - age / 900);
-        const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, gr);
-        g.addColorStop(0, `rgba(255,255,255,${glare})`);
-        g.addColorStop(0.12, `rgba(255,250,240,${glare * 0.6})`);
-        g.addColorStop(0.45, `rgba(255,240,220,${glare * 0.1})`);
-        g.addColorStop(1, "rgba(255,240,220,0)");
-        ctx.globalCompositeOperation = "lighter";
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, w, h);
-        ctx.globalCompositeOperation = "source-over";
-      }
-
-      /* the hand-over: the sun's light holds the centre while the edges sink
-         to the page's own dark, so the film fades into the hero's night
-         rather than through a sheet of cream */
-      const out = clamp01((t - FILM_MS + 500) / 500);
-      if (out > 0) {
-        const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(w, h) * 0.75);
-        g.addColorStop(0, `rgba(255,248,236,${out * 0.8})`);
-        g.addColorStop(0.22, `rgba(255,220,180,${out * 0.4})`);
-        g.addColorStop(0.6, `rgba(20,16,24,${out * 0.55})`);
-        g.addColorStop(1, `rgba(2,3,9,${out * 0.9})`);
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, w, h);
-      }
+      };
+      raf = requestAnimationFrame(draw);
     };
-    raf = requestAnimationFrame(draw);
+    void start();
 
     return () => {
       cancelled = true;
       cancelAnimationFrame(raf);
+      timers.forEach(clearTimeout);
+      delete document.documentElement.dataset.filming;
     };
   }, [rolling]);
 
@@ -867,98 +789,95 @@ export function Preloader() {
 
   return (
     <div
-      role={phase === "doors" ? "dialog" : "presentation"}
-      aria-label={phase === "doors" ? "Begin" : undefined}
+      ref={filmRef}
+      role="presentation"
       className={`fixed inset-0 z-[250] overflow-hidden bg-[#020309] transition-opacity ease-out ${
         phase === "exit" ? "pointer-events-none opacity-0" : "opacity-100"
       }`}
       style={{ transitionDuration: `${FADE_MS}ms` }}
     >
+      {/* the name as solid type (placed, revealed and flown by the film).
+          Under the film's light, so the motes still settling stream over it;
+          uncovered by a dark panel sliding off it, which moves on the
+          compositor, where a moving mask would repaint the glowing type
+          every frame. Drawn from the start, under the panel, so its first
+          paint never lands mid-film. */}
+      <div
+        ref={nameRef}
+        aria-hidden
+        className="film-name pointer-events-none absolute left-0 top-0 origin-top-left whitespace-nowrap p-[0.4em] opacity-0"
+      >
+        <span className="relative inline-block">
+          <span ref={nameInk} className="film-name-ink">
+            Asad Shah
+          </span>
+          <span ref={nameSheen} className="film-name-sheen absolute inset-0">
+            Asad Shah
+          </span>
+        </span>
+        <span ref={nameCover} aria-hidden className="film-name-cover absolute -inset-y-[70%] left-0 w-[400%]" />
+      </div>
+
       <canvas ref={canvasRef} aria-hidden className="absolute inset-0 size-full" />
 
-      {/* whose universe this is, quietly, at the top of the dark */}
-      {phase === "doors" && (
-        <div className="ign-doors pointer-events-none absolute inset-x-0 top-[12vh] flex flex-col items-center text-center">
-          <p className="font-sans text-note font-medium uppercase tracking-[0.42em] text-white/80">Asad Shah</p>
-          <p className="mt-2 font-mono text-label uppercase tracking-[0.3em] text-white/65">A portfolio, from the very beginning</p>
-        </div>
-      )}
-
-      {/* the doors, beneath the point of light */}
-      {phase === "doors" && (
-        <div className="ign-doors absolute inset-x-0 top-[calc(50%+11vh)] flex flex-col items-center px-6 text-center">
-          <div className="flex flex-col gap-3 sm:flex-row">
-            <button
-              type="button"
-              autoFocus
-              onClick={() => begin.current(true)}
-              className="btn btn-solid btn-lg group gap-3"
-            >
-              <span aria-hidden className="ign-eq flex h-3.5 items-end gap-[2px]">
-                <i />
-                <i />
-                <i />
-                <i />
-              </span>
-              Begin with sound
-            </button>
-            <button
-              type="button"
-              onClick={() => begin.current(false)}
-              className="btn btn-ghost btn-lg relative overflow-hidden"
-            >
-              {/* it opens itself when the ring closes (and the faint fill behind
-                  it reaches the end): a countdown you can actually see */}
-              <span aria-hidden className="ign-auto absolute inset-0 origin-left bg-white/[0.12]" style={{ animationDuration: `${DOORS_AUTO_MS}ms` }} />
-              <svg aria-hidden viewBox="0 0 20 20" className="relative mr-3 size-[18px] -rotate-90">
-                <circle cx="10" cy="10" r="8" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="2" />
-                <circle
-                  cx="10"
-                  cy="10"
-                  r="8"
-                  fill="none"
-                  stroke="#67e8f9"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  pathLength={100}
-                  className="ign-ring"
-                  style={{ animationDuration: `${DOORS_AUTO_MS}ms` }}
-                />
-              </svg>
-              <span className="relative">Begin in silence</span>
-            </button>
-          </div>
-          <p className="mt-6 font-mono text-label uppercase tracking-[0.3em] text-white/55">
-            <span className="pointer-coarse:hidden">Enter for sound · Esc for silence</span>
-            <span className="hidden pointer-coarse:inline">Sound can be changed any time</span>
-          </p>
-        </div>
-      )}
-
-      {/* title cards, written in letter by letter */}
-      <p
-        ref={cardRef}
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 bottom-[17vh] px-6 text-center font-sans text-[clamp(1.5rem,3.3vw,2.6rem)] font-light tracking-[-0.02em] text-white/95 drop-shadow-[0_2px_24px_rgba(0,0,0,0.95)]"
-      />
-
-      {/* the end card, in the lower third like a film's, clear of the star */}
+      {/* the point of light it all comes out of */}
       <div
-        ref={creditRef}
+        ref={pointRef}
         aria-hidden
-        className="pointer-events-none absolute inset-0 flex flex-col items-center justify-end pb-[24vh] text-center opacity-0"
-      >
-        <p className="font-sans text-[clamp(2.6rem,7vw,5.5rem)] font-semibold tracking-[-0.04em] text-white drop-shadow-[0_2px_30px_rgba(0,0,0,0.85)]">
-          Asad Shah
-        </p>
-        <p className="mt-3 font-sans text-label uppercase tracking-[0.5em] text-white/80">Full-stack developer</p>
+        className="intro-point pointer-events-none absolute -left-12 -top-12 size-24 rounded-full"
+        style={{
+          translate: "50vw 45vh",
+          background:
+            "radial-gradient(circle, #fff 0 4%, color-mix(in oklab, var(--accent) 55%, white) 9%, color-mix(in oklab, var(--accent) 22%, transparent) 26%, transparent 62%)",
+        }}
+      />
+      {/* where the light lands: the hero's star (the outer box is moved to it,
+          the inner one centred on it) */}
+      <div ref={flareAt} aria-hidden className="pointer-events-none absolute left-0 top-0">
+        <div
+          ref={flareRef}
+          className="-translate-x-1/2 -translate-y-1/2 rounded-full opacity-0"
+          style={{
+            background:
+              "radial-gradient(circle, #fff 0 18%, color-mix(in oklab, var(--accent) 60%, white) 30%, color-mix(in oklab, var(--accent) 30%, transparent) 48%, transparent 70%)",
+          }}
+        />
       </div>
+
+      <p
+        ref={roleRef}
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 top-[62%] text-center font-sans text-label uppercase tracking-[0.5em] text-white/75 opacity-0"
+      >
+        Full-stack developer
+      </p>
+
+      {/* sound: off until asked for */}
+      {phase === "film" && (
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
+          onClick={() => sound.toggle()}
+          aria-pressed={soundOn}
+          aria-label={soundOn ? "Turn sound off" : "Turn sound on"}
+          className="film-hint absolute right-5 top-5 flex items-center gap-2.5 rounded-full border border-white/15 bg-white/[0.04] px-3.5 py-2 font-sans text-micro uppercase tracking-[0.22em] text-white/70 backdrop-blur transition-colors hover:border-white/30 hover:text-white"
+        >
+          <span aria-hidden className={`ign-eq flex h-3 items-end gap-[2px] ${soundOn ? "" : "ign-eq-off"}`}>
+            <i />
+            <i />
+            <i />
+            <i />
+          </span>
+          {soundOn ? "Sound on" : "Sound off"}
+        </button>
+      )}
 
       {/* the film is skippable; without saying so, most people just wait */}
       {phase === "film" && (
         <p
           aria-hidden
-          className="film-hint pointer-events-none absolute inset-x-0 bottom-6 text-center font-sans text-micro uppercase tracking-[0.3em] text-white/60"
+          className="film-hint pointer-events-none absolute inset-x-0 bottom-6 text-center font-sans text-micro uppercase tracking-[0.3em] text-white/50"
         >
           <span className="pointer-coarse:hidden">Press any key to skip</span>
           <span className="hidden pointer-coarse:inline">Tap to skip</span>

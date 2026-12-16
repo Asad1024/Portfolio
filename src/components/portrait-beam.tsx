@@ -5,13 +5,17 @@ import { useReducedMotion } from "framer-motion";
 
 /* ── the portrait, as a projector beam, drawn on a canvas ──────────────────
    A small projector throws the picture up into a cone of light, held inside
-   it, with fine scan lines. It plays its "call connecting" moment when most
-   of the frame comes into view, and again each time it comes back.
+   it, with fine scan lines. It plays its "call connecting" moment as the
+   frame comes into view, and again when it comes back after a while away (a
+   quick look up and back shows the picture as it was, rather than making the
+   visitor sit through the whole build a second time).
    Everything is drawn in a fixed 440×500 space and fitted into the frame. */
 
 const W = 440;
 const H = 500;
-const CONNECT_S = 3;
+const CONNECT_S = 1.6;
+/** how long out of view before the build plays again */
+const REPLAY_AFTER_MS = 8000;
 
 const clamp = (x: number, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const ss = (a: number, b: number, x: number) => {
@@ -29,7 +33,9 @@ function off(w = W, h = H): [HTMLCanvasElement, Ctx] {
 /** what the beam is drawn from, made once from the cut-out photo */
 type Kit = {
   tinted: HTMLCanvasElement;
-  silhouette: HTMLCanvasElement;
+  /** the silhouette, blurred once into a rim of light (a canvas blur every
+      frame was the costliest thing on the page while this played) */
+  glow: HTMLCanvasElement;
   beamMask: HTMLCanvasElement;
   bufA: [HTMLCanvasElement, Ctx];
 };
@@ -50,6 +56,12 @@ function makeKit(img: HTMLImageElement): Kit {
   x.fillStyle = "rgb(90, 220, 255)";
   x.fillRect(0, 0, S, S);
   const silhouette = c;
+  // blurred once, with room round it for the blur to spread into
+  const pad = 24;
+  [c, x] = off(S + pad * 2, S + pad * 2);
+  x.filter = "blur(8px)";
+  x.drawImage(silhouette, pad, pad);
+  const glow = c;
   // the inside of A's beam, softened, to hold the picture in
   [c, x] = off();
   x.filter = "blur(10px)";
@@ -57,7 +69,7 @@ function makeKit(img: HTMLImageElement): Kit {
   beamPath(x, 14);
   x.fill();
   const beamMask = c;
-  return { tinted, silhouette, beamMask, bufA: off() };
+  return { tinted, glow, beamMask, bufA: off() };
 }
 
 /* ── the projector beam ─────────────────────────────────────────────────── */
@@ -69,7 +81,9 @@ function beamPath(x: Ctx, inset = 0) {
   for (let y = A.topY; y <= A.lensY; y += 4) x.lineTo(220 + beamHW(y) - inset, y);
   x.closePath();
 }
-function drawA(ctx: Ctx, k: Kit, t: number, p: number) {
+/** how the figure turns toward the cursor: -1..1 across and down */
+type Lean = { x: number; y: number };
+function drawA(ctx: Ctx, k: Kit, t: number, p: number, lean: Lean) {
   const power = ss(0, 0.15, p);
   const beam = ss(0.12, 0.38, p);
   const rv = ss(0.32, 0.95, p);
@@ -100,13 +114,21 @@ function drawA(ctx: Ctx, k: Kit, t: number, p: number) {
   const S = 330;
   const px = 220 - S / 2;
   const py = 66 + Math.sin(t * 0.8) * 2;
+  // the figure turns a few degrees toward the cursor: it slides a little
+  // that way, narrows as a turned face would, and shears a touch, while the
+  // projector and the beam hold still. That difference reads as depth.
+  x.save();
+  x.translate(220 + lean.x * 13, py + S / 2 + lean.y * 5);
+  x.transform(1 - Math.abs(lean.x) * 0.06, lean.x * 0.035, lean.y * -0.02, 1 - Math.abs(lean.y) * 0.03, 0, 0);
+  x.translate(-220, -(py + S / 2));
+  // the glow canvas is 512 + 48 square, drawn at the photo's scale
+  const gs = (S + 6) / 512;
   x.globalAlpha = 0.5;
-  x.filter = "blur(5px)";
-  x.drawImage(k.silhouette, px - 3, py - 3, S + 6, S + 6);
-  x.filter = "none";
+  x.drawImage(k.glow, px - 3 - 24 * gs, py - 3 - 24 * gs, (512 + 48) * gs, (512 + 48) * gs);
   x.globalAlpha = 0.94;
   x.drawImage(k.tinted, px, py, S, S);
   x.globalAlpha = 1;
+  x.restore();
   x.globalCompositeOperation = "destination-out";
   x.fillStyle = "rgba(0,0,0,0.26)";
   for (let y = 0; y < H; y += 3) x.fillRect(0, y, W, 1);
@@ -205,6 +227,25 @@ export function PortraitBeam({ src }: { src: string }) {
     let raf = 0;
     let seen = false;
     let since = 0;
+    /** when it last left the view; -Infinity until it has been seen */
+    let left = -Infinity;
+    let shown = false;
+    /** the turn toward the cursor, eased, and where it is heading */
+    const lean: Lean = { x: 0, y: 0 };
+    const aim: Lean = { x: 0, y: 0 };
+    const onPointer = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse" || calm) return;
+      const r = el.getBoundingClientRect();
+      // reaching a little beyond the frame, so it turns as the cursor comes near
+      aim.x = Math.max(-1, Math.min(1, (e.clientX - (r.left + r.width / 2)) / (r.width * 0.9)));
+      aim.y = Math.max(-1, Math.min(1, (e.clientY - (r.top + r.height / 2)) / (r.height * 0.9)));
+    };
+    const onOut = () => {
+      aim.x = 0;
+      aim.y = 0;
+    };
+    window.addEventListener("pointermove", onPointer, { passive: true });
+    document.documentElement.addEventListener("pointerleave", onOut);
     let alive = true;
     const t0 = performance.now();
 
@@ -236,18 +277,26 @@ export function PortraitBeam({ src }: { src: string }) {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, cv.width, cv.height);
       ctx.restore();
-      drawA(ctx, kit, t, p);
+      lean.x += (aim.x - lean.x) * 0.08;
+      lean.y += (aim.y - lean.y) * 0.08;
+      drawA(ctx, kit, t, p, lean);
       if (seen && !calm) raf = requestAnimationFrame(draw);
     };
 
     const io = new IntersectionObserver(
       ([e]) => {
-        const now = e.intersectionRatio >= 0.5;
-        if (now && !seen) since = performance.now();
+        const now = e.intersectionRatio >= 0.3;
+        const at = performance.now();
+        if (now && !seen) {
+          // back within a few seconds: the picture is already there
+          since = shown && at - left < REPLAY_AFTER_MS ? at - CONNECT_S * 1000 : at;
+          shown = true;
+        }
+        if (!now && seen) left = at;
         seen = now;
         if (!raf) draw();
       },
-      { threshold: [0, 0.5] },
+      { threshold: [0, 0.3] },
     );
     io.observe(el);
     const ro = new ResizeObserver(() => {
@@ -260,6 +309,8 @@ export function PortraitBeam({ src }: { src: string }) {
     return () => {
       alive = false;
       cancelAnimationFrame(raf);
+      window.removeEventListener("pointermove", onPointer);
+      document.documentElement.removeEventListener("pointerleave", onOut);
       io.disconnect();
       ro.disconnect();
     };

@@ -72,8 +72,13 @@ export function MissionHud() {
       // force a layout every frame
       const chart = boxOf("all-work")?.top ?? Infinity;
       const charted = chart < window.innerHeight * 0.92 && chart > -window.innerHeight * 3;
+      // and past the event horizon, the far side's headline rises into the
+      // corner the readout holds
+      const across = (boxOf("other-side")?.top ?? Infinity) < window.innerHeight * 0.92;
       const shown =
-        booted && !flight.dive && flight.chapter !== "signal" && !carded && !charted ? (1 - flight.exit) * pastHero : 0;
+        booted && !flight.dive && flight.chapter !== "signal" && !carded && !charted && !across
+          ? (1 - flight.exit) * pastHero
+          : 0;
       el.style.opacity = String(shown);
       el.style.visibility = shown < 0.01 ? "hidden" : "visible";
       if (shown < 0.01) return;

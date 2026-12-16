@@ -71,7 +71,7 @@ function Horizon() {
             <p className="hidden max-w-xl text-base leading-relaxed text-fg/75 [text-shadow:0_2px_20px_rgba(0,0,0,0.95)] sm:block">
               Open to full-time roles and freelance builds. Tell me what you&apos;re making and where it needs to go.
             </p>
-            <ContactLinks className="mt-6 justify-center gap-2 sm:gap-3 [&_a]:btn-sm sm:[&_a]:btn-lg" />
+            <ContactLinks className="mt-6 justify-center gap-2 sm:gap-3 [&_.btn]:btn-sm sm:[&_.btn]:btn-lg" />
             <p className="mt-6 eyebrow text-muted">keep scrolling to cross</p>
           </div>
         </div>
@@ -99,10 +99,12 @@ function OtherSide({ graph }: { graph: React.ReactNode }) {
   }, []);
   return (
     <section ref={ref} id="other-side" className="relative z-[1] bg-bg text-fg">
-      {/* a soft glow where the fall came out */}
+      {/* a soft glow where the fall came out. It rises from nothing at the
+          section's top edge: starting at full strength there, it met the end
+          of the fall's own glow in a hard line across the screen */}
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 h-[40rem] bg-[radial-gradient(55%_60%_at_50%_0%,color-mix(in_oklab,var(--accent)_10%,transparent),transparent_70%)]"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[40rem] bg-[radial-gradient(55%_60%_at_50%_22%,color-mix(in_oklab,var(--accent)_10%,transparent),transparent_70%)] [mask-image:linear-gradient(to_bottom,transparent,black_35%)]"
       />
       <div className="relative mx-auto max-w-shell px-6 pb-6 pt-24 sm:pt-28">
         <p className="eyebrow text-accent/80">You crossed the event horizon</p>

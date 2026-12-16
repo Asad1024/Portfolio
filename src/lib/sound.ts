@@ -312,6 +312,16 @@ export const sound = {
       [3, 0.05],
     ]);
   },
+  /** a small bright tick: the camera has settled into orbit */
+  lock() {
+    if (!on || !ctx) return;
+    const t = ctx.currentTime + 0.01;
+    note(2349.32, t, 0.018, 0.22, [
+      [1, 1],
+      [2.76, 0.25],
+    ]);
+    note(3135.96, t + 0.045, 0.01, 0.3);
+  },
   /** the dive into a planet: air rising into a bright, open chord */
   whoosh(seconds = 1.1) {
     if (!on || !ctx) return;
@@ -327,24 +337,6 @@ export const sound = {
         [2, 0.12],
       ]);
     }
-  },
-  /** under the intro's charge: a low swell that rises toward the bang */
-  charge(seconds = 1) {
-    if (!on || !ctx || !room) return;
-    const t = ctx.currentTime + 0.02;
-    const o = ctx.createOscillator();
-    o.type = "sine";
-    o.frequency.setValueAtTime(34, t);
-    o.frequency.exponentialRampToValueAtTime(58, t + seconds);
-    const og = ctx.createGain();
-    og.gain.setValueAtTime(0.0001, t);
-    og.gain.exponentialRampToValueAtTime(0.28, t + seconds * 0.95);
-    og.gain.exponentialRampToValueAtTime(0.0001, t + seconds + 0.08);
-    o.connect(og).connect(room);
-    o.start(t);
-    o.stop(t + seconds + 0.12);
-    // air being drawn in, brightening as it goes
-    hush(t, seconds + 0.05, 120, 1100, 0.1, seconds * 0.92);
   },
   /** the opening: a deep round boom that blooms into the first chord */
   bang() {

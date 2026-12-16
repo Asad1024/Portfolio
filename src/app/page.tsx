@@ -7,6 +7,7 @@ import { ContactSection } from "@/components/contact-flight";
 import { Contact } from "@/components/contact";
 import { GithubGraph } from "@/components/github-graph";
 import { MissionHud } from "@/components/mission-hud";
+import { AltitudeRuler } from "@/components/altitude-ruler";
 
 export default function Home() {
   return (
@@ -18,6 +19,7 @@ export default function Home() {
       <About />
       <ContactSection still={<Contact />} graph={<GithubGraph />} />
       <MissionHud />
+      <AltitudeRuler />
     </>
   );
 }

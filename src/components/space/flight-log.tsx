@@ -5,6 +5,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { experience } from "@/lib/data";
 import { flight, STATION_COORDS, STATIONS } from "@/lib/flight";
+import { loadTexture } from "./texture-load";
 import { RELIEF_B64, RELIEF_BOUNDS, RELIEF_H, RELIEF_MAX_M, RELIEF_W } from "@/lib/relief";
 
 /* ── flight log ─────────────────────────────────────────────────────────────
@@ -227,17 +228,24 @@ const GROUND_FRAG = /* glsl */ `
     col = mix(col, vec3(0.012, 0.03, 0.05), sea * ov * 0.85);
     // drawn for the whole-country view; down at a city they are only a hint
     col += vec3(0.4, 0.88, 1.0) * (bd.g * (0.06 + 0.69 * ov) + bd.b * (0.02 + 0.26 * ov));
-    // a glint drifting on the water
-    col += uLine * sea * 0.02 * (0.5 + 0.5 * sin(vWorld.x * 0.3 + vWorld.z * 0.2 + uTime * 0.5));
+    // a faint sheen drifting on the water: broad and soft, since on water
+    // this dark even a small, close-set ripple drew the sea in stripes
+    col += uLine * sea * 0.005 * (0.5 + 0.5 * sin(vWorld.x * 0.045 + vWorld.z * 0.03 + uTime * 0.25));
 
     // atmosphere: far ground goes into a blue haze, then into the dark
     float dist = length(vWorld.xz - cameraPosition.xz) / (1.0 + ov * 2.0);
     col = mix(col, vec3(0.05, 0.09, 0.14), smoothstep(70.0, 190.0, dist) * 0.6);
     float fog = smoothstep(260.0, 120.0, dist);
-    // the edges of the map fall away into the dark, like a globe's horizon
+    // the edges of the map fall away into the dark, like a globe's horizon.
+    // Into the stars, too: faded to opaque black, the map's end showed as a
+    // dark rectangle over the starfield wherever the camera saw past it
+    // The fade is wide and its line wanders, so it reads as the ground
+    // thinning into the dark rather than the end of a sheet
     vec2 edge = min(vUv, 1.0 - vUv);
-    fog *= smoothstep(0.0, 0.14, min(edge.x, edge.y * 1.8));
-    gl_FragColor = vec4(col * fog, 1.0);
+    float wander = 0.025 * sin(vUv.x * 23.0 + 0.7) + 0.015 * sin(vUv.x * 57.0 + 2.1)
+                 + 0.025 * sin(vUv.y * 19.0 + 1.3) + 0.015 * sin(vUv.y * 49.0);
+    float rim = smoothstep(0.0, 0.26, min(edge.x, edge.y) + wander);
+    gl_FragColor = vec4(col * fog, rim * smoothstep(0.0, 0.35, fog));
     #include <colorspace_fragment>
   }
 `;
@@ -375,7 +383,7 @@ function Station({ at, color, index, glow }: { at: THREE.Vector3; color: string;
       )}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.3, 0]} raycast={() => null}>
         <ringGeometry args={[1.05, 1.17, 64]} />
-        <meshBasicMaterial color={color} transparent opacity={0.85} side={THREE.DoubleSide} depthWrite={false} toneMapped={false} />
+        <meshBasicMaterial color={color} transparent opacity={0.85} side={THREE.DoubleSide} forceSinglePass depthWrite={false} toneMapped={false} />
       </mesh>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.32, 0]} raycast={() => null}>
         <circleGeometry args={[0.32, 32]} />
@@ -383,9 +391,132 @@ function Station({ at, color, index, glow }: { at: THREE.Vector3; color: string;
       </mesh>
       <mesh ref={pulse} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.34, 0]} raycast={() => null}>
         <ringGeometry args={[1.1, 1.18, 64]} />
-        <meshBasicMaterial color={color} transparent opacity={0} side={THREE.DoubleSide} depthWrite={false} toneMapped={false} />
+        <meshBasicMaterial color={color} transparent opacity={0} side={THREE.DoubleSide} forceSinglePass depthWrite={false} toneMapped={false} />
       </mesh>
     </group>
+  );
+}
+
+/** A small craft flying in along the route to the pin, again and again: a
+    delta wing with a glowing trail, banking through the turns, fading out
+    as it reaches the pin. It flies the last stretch only, the part the
+    camera (low behind the pin) can see, coming up from the foot of the
+    screen. It is what makes the drawn line read as a journey. */
+const TRAIL = 36;
+const craftGeometry = () => {
+  // a dart: nose forward along +z, swept wings, a raised spine
+  const v = [
+    0, 0, 0.62, -0.46, 0, -0.32, 0, 0.09, -0.12,
+    0, 0, 0.62, 0, 0.09, -0.12, 0.46, 0, -0.32,
+    -0.46, 0, -0.32, 0, 0, -0.16, 0, 0.09, -0.12,
+    0, 0.09, -0.12, 0, 0, -0.16, 0.46, 0, -0.32,
+    0, 0, 0.62, 0.46, 0, -0.32, -0.46, 0, -0.32,
+  ];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(v, 3));
+  g.computeVertexNormals();
+  return g;
+};
+function Craft({ glow }: { glow: THREE.Texture | null }) {
+  const body = useRef<THREE.Group>(null);
+  const halo = useRef<THREE.Sprite>(null);
+  const hullMat = useRef<THREE.MeshBasicMaterial>(null);
+  const line = useRef<THREE.Line>(null);
+  /** where the trail stands: the phase last frame, and how many points are laid */
+  const run = useRef({ lastPhase: 1, filled: 0 });
+  const tmp = useMemo(() => ({ at: new THREE.Vector3(), ahead: new THREE.Vector3(), dir: new THREE.Vector3() }), []);
+  const parts = useMemo(() => {
+    const trail = new THREE.BufferGeometry();
+    trail.setAttribute("position", new THREE.BufferAttribute(new Float32Array(TRAIL * 3), 3));
+    trail.setAttribute("color", new THREE.BufferAttribute(new Float32Array(TRAIL * 3), 3));
+    return { hull: craftGeometry(), trail };
+  }, []);
+  useEffect(
+    () => () => {
+      parts.hull.dispose();
+      parts.trail.dispose();
+    },
+    [parts],
+  );
+  const lineObj = useMemo(() => {
+    const m = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    const l = new THREE.Line(parts.trail, m);
+    l.frustumCulled = false;
+    l.raycast = () => null;
+    return l;
+  }, [parts]);
+  useEffect(() => () => (lineObj.material as THREE.Material).dispose(), [lineObj]);
+
+  useFrame((state) => {
+    const b = body.current;
+    if (!b || flight.chapter !== "log") return;
+    const flown = arcOf(logParam(flight.log));
+    // not until there is a leg to fly
+    const shown = Math.min(1, Math.max(0, (flown - 0.03) / 0.05));
+    const from = Math.max(0, flown - 0.035);
+    const phase = (state.clock.elapsedTime / 3.2) % 1;
+    // easing in to the pin, as a craft comes in to land
+    const u = from + (flown - from) * (1 - Math.pow(1 - phase, 1.6));
+    const { at, ahead, dir } = tmp;
+    const trail = line.current?.geometry;
+    if (!trail) return;
+    route.getPointAt(Math.max(0, u), at);
+    route.getPointAt(Math.min(1, u + 0.004), ahead);
+    dir.subVectors(ahead, at);
+    if (dir.lengthSq() < 1e-8) dir.set(0, 0, 1);
+    b.position.copy(at);
+    b.lookAt(ahead);
+    // bank into the turn: how much the heading swings over the next stretch
+    route.getTangentAt(Math.min(1, u + 0.02), ahead);
+    const turn = dir.normalize().x * ahead.z - dir.z * ahead.x;
+    b.rotateZ(THREE.MathUtils.clamp(-turn * 18, -0.6, 0.6));
+    // in at the first city, out as it reaches the pin
+    const fade = shown * Math.min(1, phase * 12) * (1 - Math.max(0, (phase - 0.86) / 0.14));
+    // about the same size on the screen, whether the camera is down at a
+    // city or high over the country
+    const far = b.getWorldPosition(ahead).distanceTo(state.camera.position);
+    const size = Math.max(0.55, far * 0.022);
+    b.scale.setScalar(size * (0.7 + 0.3 * fade));
+    b.visible = fade > 0.01;
+    if (hullMat.current) hullMat.current.opacity = fade;
+    if (halo.current) {
+      halo.current.position.copy(at);
+      halo.current.scale.setScalar(size * 1.5);
+      (halo.current.material as THREE.SpriteMaterial).opacity = 0.3 * fade;
+    }
+    // the trail: the last few positions, newest first, fading behind
+    const pos = trail.attributes.position as THREE.BufferAttribute;
+    const col = trail.attributes.color as THREE.BufferAttribute;
+    const r = run.current;
+    if (phase < r.lastPhase) r.filled = 0;
+    r.lastPhase = phase;
+    for (let i = TRAIL - 1; i > 0; i--) pos.setXYZ(i, pos.getX(i - 1), pos.getY(i - 1), pos.getZ(i - 1));
+    pos.setXYZ(0, at.x, at.y, at.z);
+    r.filled = Math.min(TRAIL, r.filled + 1);
+    for (let i = 0; i < TRAIL; i++) {
+      const k = i < r.filled ? Math.pow(1 - i / TRAIL, 1.6) * fade : 0;
+      col.setXYZ(i, 0.5 * k, 0.9 * k, 1.0 * k);
+      // unfilled points sit on the craft, so the line never jumps back
+      if (i >= r.filled) pos.setXYZ(i, at.x, at.y, at.z);
+    }
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
+  });
+
+  return (
+    <>
+      <primitive object={lineObj} ref={line} />
+      {glow && (
+        <sprite ref={halo} scale={[1.6, 1.6, 1]} raycast={() => null} renderOrder={7}>
+          <spriteMaterial map={glow} color="#9be8ff" transparent opacity={0} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
+        </sprite>
+      )}
+      <group ref={body}>
+        <mesh geometry={parts.hull} raycast={() => null} renderOrder={8}>
+          <meshBasicMaterial ref={hullMat} color="#e9fbff" transparent opacity={0} side={THREE.DoubleSide} toneMapped={false} />
+        </mesh>
+      </group>
+    </>
   );
 }
 
@@ -430,11 +561,11 @@ function Pin({ shadow }: { shadow: THREE.Texture | null }) {
         )}
         <mesh ref={ring} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.2, 0]} raycast={() => null} renderOrder={6}>
           <ringGeometry args={[0.9, 1.0, 48]} />
-          <meshBasicMaterial color="#7fe9ff" transparent opacity={0} side={THREE.DoubleSide} depthWrite={false} toneMapped={false} />
+          <meshBasicMaterial color="#7fe9ff" transparent opacity={0} side={THREE.DoubleSide} forceSinglePass depthWrite={false} toneMapped={false} />
         </mesh>
         <mesh ref={ring2} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.2, 0]} raycast={() => null} renderOrder={6}>
           <ringGeometry args={[0.9, 1.0, 48]} />
-          <meshBasicMaterial color="#7fe9ff" transparent opacity={0} side={THREE.DoubleSide} depthWrite={false} toneMapped={false} />
+          <meshBasicMaterial color="#7fe9ff" transparent opacity={0} side={THREE.DoubleSide} forceSinglePass depthWrite={false} toneMapped={false} />
         </mesh>
       </group>
       {/* drawn over everything, so a hill can never hide where you are */}
@@ -557,7 +688,11 @@ export function FlightLog() {
     return g;
   }, []);
   // the satellite pictures, fetched once the 3D has started: the region,
-  // then the sharper ground around each city
+  // then the sharper ground around each city. Decoded off the main thread
+  // and sent to the graphics card while the visitor is still on the hero
+  // (see texture-load): the region alone is 4096 pixels wide, and sent up
+  // the moment the flight first drew it, it held the scroll for most of a
+  // second.
   const [map, setMap] = useState<THREE.Texture | null>(null);
   const [patches, setPatches] = useState<(THREE.Texture | null)[]>(() => PATCHES.map(() => null));
   const [borders, setBorders] = useState<THREE.Texture | null>(null);
@@ -565,7 +700,6 @@ export function FlightLog() {
   useEffect(() => {
     let alive = true;
     const made: THREE.Texture[] = [];
-    const loader = new THREE.TextureLoader();
     const aniso = gl.capabilities.getMaxAnisotropy();
     const prep = (t: THREE.Texture) => {
       t.colorSpace = THREE.SRGBColorSpace;
@@ -573,19 +707,23 @@ export function FlightLog() {
       made.push(t);
       return t;
     };
-    loader.load(BORDERS, (t) => {
-      if (!alive) return t.dispose();
-      // data, not a picture: read as stored
-      t.colorSpace = THREE.NoColorSpace;
-      t.anisotropy = aniso;
-      made.push(t);
-      setBorders(t);
-    });
-    loader.load(SATELLITE, (t) => {
+    loadTexture(
+      BORDERS,
+      (t) => {
+        if (!alive) return t.dispose();
+        // data, not a picture: read as stored
+        t.colorSpace = THREE.NoColorSpace;
+        t.anisotropy = aniso;
+        made.push(t);
+        setBorders(t);
+      },
+      { data: true },
+    );
+    loadTexture(SATELLITE, (t) => {
       if (!alive) return t.dispose();
       setMap(prep(t));
       PATCHES.forEach(({ src }, i) =>
-        loader.load(src, (pt) => {
+        loadTexture(src, (pt) => {
           if (!alive) return pt.dispose();
           prep(pt);
           setPatches((was) => was.map((x, j) => (j === i ? pt : x)));
@@ -660,7 +798,7 @@ export function FlightLog() {
   return (
     <group ref={root} position={LOG_CENTER} visible={false}>
       <mesh geometry={geo} raycast={() => null} frustumCulled={false}>
-        <shaderMaterial ref={ground} vertexShader={GROUND_VERT} fragmentShader={GROUND_FRAG} uniforms={groundUniforms} />
+        <shaderMaterial ref={ground} vertexShader={GROUND_VERT} fragmentShader={GROUND_FRAG} uniforms={groundUniforms} transparent />
       </mesh>
       <mesh geometry={tube} raycast={() => null}>
         <shaderMaterial ref={path} vertexShader={PATH_VERT} fragmentShader={PATH_FRAG} uniforms={pathUniforms} transparent depthWrite={false} />
@@ -669,6 +807,7 @@ export function FlightLog() {
         <Station key={i} at={p} color={stations[i]?.accent ?? "#22d3ee"} index={i} glow={glow} />
       ))}
       <Pin shadow={shadow} />
+      <Craft glow={glow} />
       {STATION_COORDS.map((c, i) => (
         <Label key={c.place} text={c.place} at={stationPoints[i]} />
       ))}

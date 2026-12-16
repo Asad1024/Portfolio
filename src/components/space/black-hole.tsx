@@ -96,6 +96,64 @@ const RING_FRAG = /* glsl */ `
   }
 `;
 
+/* Gravitational lensing. The stars behind the hole are not drawn straight:
+   each point of this camera-facing disc is traced back through the lens
+   equation of a point mass, β = θ − θE²/θ, to where its light set out, and
+   shows the star found there in a field of its own. So the stars round the
+   hole stretch into arcs along the Einstein ring, crowd into it, and inside
+   it a second, flipped image of each shows faintly; and as the field drifts,
+   they slide round the hole instead of across it. Its light is added to the
+   sky's and fades out a few ring-widths away, where bending is too slight
+   to see, so its edge never shows. */
+const LENS_R = R * 5;
+const LENS_E = R * 1.75;
+const LENS_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uOn;
+  varying vec2 vPos;
+  const float CELL = 0.34;
+  float h21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+  // one star at most in each cell, kept clear of the cell's edges so a
+  // cell never has to look at its neighbours
+  vec3 field(vec2 q, float px) {
+    vec2 g = q / CELL;
+    vec2 c = floor(g);
+    if (h21(c) > 0.16) return vec3(0.0);
+    vec2 at = 0.22 + 0.56 * vec2(h21(c + 7.1), h21(c + 3.7));
+    float d = length(g - c - at) * CELL;
+    float sz = 0.014 + 0.018 * h21(c + 1.3);
+    // never sharper than a pixel: the bent field is squeezed across the
+    // ring, and a star narrower than a pixel there would sparkle
+    float sig = max(sz, px);
+    float b = (sz * sz) / (sig * sig) * exp(-d * d / (sig * sig));
+    vec3 tint = mix(vec3(0.72, 0.84, 1.0), vec3(1.0, 0.86, 0.7), h21(c + 9.9));
+    return tint * b * (0.45 + 0.9 * h21(c + 5.5));
+  }
+  void main() {
+    float r = length(vPos);
+    if (r > ${LENS_R.toFixed(3)}) discard;
+    float e2 = ${(LENS_E * LENS_E).toFixed(4)};
+    vec2 beta = vPos * (1.0 - e2 / max(dot(vPos, vPos), 1e-4));
+    beta += vec2(uTime * 0.045, uTime * 0.016);
+    float px = length(fwidth(beta)) * 0.55;
+    vec3 col = field(beta, px);
+    // bent light only: full at the ring and inside it, gone where the
+    // bending is too slight to notice
+    float w = 1.0 - smoothstep(${(LENS_E * 1.15).toFixed(3)}, ${LENS_R.toFixed(3)}, r);
+    // right on the ring the whole field folds into a thin circle, which
+    // reads as a drawn line: it is let through only faintly
+    w *= mix(0.25, 1.0, smoothstep(0.0, ${(LENS_E * 0.07).toFixed(3)}, abs(r - ${LENS_E.toFixed(3)})));
+    // inside the ring, the second images are fainter
+    w *= mix(0.55, 1.0, smoothstep(${(LENS_E * 0.8).toFixed(3)}, ${LENS_E.toFixed(3)}, r));
+    gl_FragColor = vec4(col * 2.2 * w * uOn, 1.0);
+    #include <colorspace_fragment>
+  }
+`;
+
 /** dust spiralling in, each speck on its own clock */
 function Inflow() {
   const ref = useRef<THREE.Points>(null);
@@ -152,10 +210,12 @@ export function BlackHole() {
   const disk = useRef<THREE.ShaderMaterial>(null);
   const arc = useRef<THREE.Mesh>(null);
   const ring = useRef<THREE.Mesh>(null);
+  const lens = useRef<THREE.Mesh>(null);
 
   const diskU = useMemo(() => ({ uTime: { value: 0 }, uInner: { value: R * 1.35 }, uOuter: { value: R * 4.6 }, uBoost: { value: 1 } }), []);
   const arcU = useMemo(() => ({ uTime: { value: 0 }, uBoost: { value: 1 } }), []);
   const ringU = useMemo(() => ({ uBoost: { value: 1 } }), []);
+  const lensU = useMemo(() => ({ uTime: { value: 0 }, uOn: { value: 1 } }), []);
 
   useFrame((state) => {
     const on = flight.chapter === "horizon";
@@ -177,11 +237,36 @@ export function BlackHole() {
       if (mat.uniforms.uTime) mat.uniforms.uTime.value = t;
       mat.uniforms.uBoost.value = boost;
     }
+    if (lens.current) {
+      lens.current.quaternion.copy(state.camera.quaternion);
+      const u = (lens.current.material as THREE.ShaderMaterial).uniforms;
+      u.uTime.value = t;
+      // falling in, the camera is inside the bending: the layer gives way
+      u.uOn.value = 1 - Math.min(1, fall * 2.5);
+    }
     if (tilt.current) tilt.current.rotation.z = Math.sin(t * 0.1) * 0.04;
   });
 
   return (
     <group ref={root} position={HOLE_CENTER} visible={false}>
+      {/* the stars behind it, bent round it (the horizon, nearer, hides its middle) */}
+      <mesh ref={lens} renderOrder={0} raycast={() => null}>
+        <planeGeometry args={[LENS_R * 2, LENS_R * 2]} />
+        {/* light added, alpha left alone: the canvas is see-through, and an
+            opaque disc here hid the page's own glow behind it */}
+        <shaderMaterial
+          vertexShader={DISK_VERT}
+          fragmentShader={LENS_FRAG}
+          uniforms={lensU}
+          transparent
+          depthWrite={false}
+          blending={THREE.CustomBlending}
+          blendSrc={THREE.OneFactor}
+          blendDst={THREE.OneFactor}
+          blendSrcAlpha={THREE.ZeroFactor}
+          blendDstAlpha={THREE.OneFactor}
+        />
+      </mesh>
       {/* the horizon: pure black, and it hides what is behind it */}
       <mesh renderOrder={2} raycast={() => null}>
         <sphereGeometry args={[R, 64, 64]} />

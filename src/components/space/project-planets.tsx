@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
+import { readStore } from "@/lib/storage";
+import { loadTexture } from "./texture-load";
 import { NOISE_3D } from "./glsl";
 import { getImageProps, type StaticImageData } from "next/image";
 import { flight, flightProjects, FIRST_PLANET, TINT } from "@/lib/flight";
@@ -133,6 +135,86 @@ const RING_PATTERN = /* glsl */ `
   }
 `;
 
+/** the noise and the height of each kind of surface, shared by the surface
+ *  and the pass that bakes its relief.
+ *
+ *  Its loops count to uniforms (always 6 and 1: see LOOPS), not to numbers
+ *  written in. With a number, Windows' shader compiler unrolls every loop
+ *  at every call, and the surface, which calls fbm dozens of times, took
+ *  eight seconds to compile and froze the page meanwhile. Counting to a
+ *  uniform, each loop stays a loop: the same picture, compiled in a blink. */
+/** what RELIEF_LIB's loops count to; every material using it passes these */
+const LOOPS = () => ({ uOctaves: { value: 6 }, uReach: { value: 1 } });
+const RELIEF_LIB = /* glsl */ `
+  uniform int uOctaves;
+  uniform int uReach;
+
+  float fbm(vec3 p) {
+    float s = 0.0; float a = 0.5;
+    for (int i = 0; i < uOctaves; i++) { s += a * vnoise3(p); p = p * 2.03 + vec3(1.7, 9.2, 3.1); a *= 0.5; }
+    return s / 0.985;
+  }
+
+  /** a thin line wherever the noise crosses its middle: cracks and seams */
+  // antialiased: a line thinner than a pixel widens to a pixel and fades by
+  // as much, instead of breaking into a dotted chain of hard pixels. How much
+  // a pixel spans is judged from the point itself, not the noise: the GPU
+  // takes derivatives once per 2x2 block of pixels, and the noise changes so
+  // fast that its derivative jumped block to block, drawing thin cracks in
+  // visible squares wherever the scene is drawn small (phones). The point's
+  // own derivative barely changes between blocks.
+  float seam(vec3 p, float w) {
+    float n = abs(fbm(p) - 0.5);
+    float fw = length(fwidth(p)) * 0.9;
+    return (1.0 - smoothstep(0.0, w + fw * 1.5, n)) * (w / (w + fw * 0.75));
+  }
+
+  /** craters: the nearest of a scatter of points, shaped into a bowl and a rim */
+  float craters(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    float h = 0.0;
+    for (int x = -uReach; x <= uReach; x++)
+    for (int y = -uReach; y <= uReach; y++)
+    for (int z = -uReach; z <= uReach; z++) {
+      vec3 g = vec3(float(x), float(y), float(z));
+      vec3 c = i + g;
+      float keep = step(0.45, hash3(c + 5.3));
+      vec3 o = vec3(hash3(c), hash3(c + 17.1), hash3(c + 31.7));
+      float r = 0.18 + 0.3 * hash3(c + 9.9);
+      float d = length(g + o - f) / r;
+      float bowl = d < 1.0 ? (d * d - 1.0) * 0.7 : 0.0;
+      float rim = exp(-pow((d - 1.0) * 4.5, 2.0)) * 0.35;
+      h += (bowl + rim) * keep;
+    }
+    return h;
+  }
+
+  /** the same line, without the screen-space antialiasing: for sampling the
+      relief at a neighbouring point, where fwidth would mean nothing */
+  float seamSoft(vec3 p, float w) {
+    return 1.0 - smoothstep(0.0, w, abs(fbm(p) - 0.5));
+  }
+
+  /** the height of the surface at a point, for the worlds that have relief */
+  float reliefAt(vec3 q, int kind) {
+    float h;
+    if (kind == 1) {
+      vec3 wq = q * 1.6;
+      vec3 warp = vec3(fbm(wq), fbm(wq + vec3(3.1, 7.7, 1.2)), fbm(wq + vec3(8.3, 2.2, 5.5)));
+      h = fbm(q * 1.9 + (warp - 0.5) * 1.3);
+    } else if (kind == 2) {
+      h = fbm(q * 2.6) - seamSoft(q * 3.0, 0.07) * 0.03;
+    } else if (kind == 3) {
+      h = craters(q * 4.0) * 0.6 + craters(q * 9.0 + 3.0) * 0.25 + fbm(q * 6.0) * 0.15;
+    } else {
+      h = fbm(q * 2.4) - max(seamSoft(q * 2.8 + 1.3, 0.024), seamSoft(q * 6.0, 0.012) * 0.35) * 0.05;
+    }
+    return h;
+  }
+
+`;
+
 const SURFACE_FRAG = /* glsl */ `
   uniform vec3  uC1;
   uniform vec3  uC2;
@@ -150,55 +232,26 @@ const SURFACE_FRAG = /* glsl */ `
   uniform vec3  uCenter;
   uniform vec3  uRingN;
   uniform vec2  uRing;
+  uniform sampler2D uRelief;
+  uniform float uHasRelief;
+  uniform float uReliefW;
   varying vec3 vNormal;
   varying vec3 vWorld;
   varying vec3 vLocal;
 
   ${NOISE_3D}
   ${RING_PATTERN}
-  float fbm(vec3 p) {
-    float s = 0.0; float a = 0.5;
-    for (int i = 0; i < 6; i++) { s += a * vnoise3(p); p = p * 2.03 + vec3(1.7, 9.2, 3.1); a *= 0.5; }
-    return s / 0.985;
-  }
+  ${RELIEF_LIB}
 
-  /** a thin line wherever the noise crosses its middle: cracks and seams */
-  // antialiased: a line thinner than a pixel widens to a pixel and fades by
-  // as much, instead of breaking into a dotted chain of hard pixels
-  float seam(vec3 p, float w) {
-    float n = abs(fbm(p) - 0.5);
-    float fw = fwidth(n);
-    return (1.0 - smoothstep(0.0, w + fw * 1.5, n)) * (w / (w + fw * 0.75));
-  }
-
-  /** craters: the nearest of a scatter of points, shaped into a bowl and a rim */
-  float craters(vec3 p) {
-    vec3 i = floor(p);
-    vec3 f = fract(p);
-    float h = 0.0;
-    for (int x = -1; x <= 1; x++)
-    for (int y = -1; y <= 1; y++)
-    for (int z = -1; z <= 1; z++) {
-      vec3 g = vec3(float(x), float(y), float(z));
-      vec3 c = i + g;
-      float keep = step(0.45, hash3(c + 5.3));
-      vec3 o = vec3(hash3(c), hash3(c + 17.1), hash3(c + 31.7));
-      float r = 0.18 + 0.3 * hash3(c + 9.9);
-      float d = length(g + o - f) / r;
-      float bowl = d < 1.0 ? (d * d - 1.0) * 0.7 : 0.0;
-      float rim = exp(-pow((d - 1.0) * 4.5, 2.0)) * 0.35;
-      h += (bowl + rim) * keep;
-    }
-    return h;
-  }
-
-  /** bump mapping from screen-space derivatives of a height: the surface
-      picks up real light and shadow from its own relief */
-  vec3 bumped(vec3 N, float h, float k) {
+  /** bump mapping: the surface picks up real light and shadow from its own
+      relief, given how much the height changes one pixel across and one
+      down. Measured from the baked relief, that is smooth per pixel; the
+      GPU's own derivatives (dFdx of the height) come once per 2x2 block of
+      pixels, which lit the relief in visible blocks wherever the scene is
+      drawn at low resolution, as it is on phones. */
+  vec3 bumped(vec3 N, float dhdx, float dhdy, float k) {
     vec3 dpdx = dFdx(vWorld);
     vec3 dpdy = dFdy(vWorld);
-    float dhdx = dFdx(h);
-    float dhdy = dFdy(h);
     vec3 r1 = cross(dpdy, N);
     vec3 r2 = cross(N, dpdx);
     float det = dot(dpdx, r1);
@@ -209,6 +262,12 @@ const SURFACE_FRAG = /* glsl */ `
     float m = length(grad);
     if (m > lim) grad *= lim / m;
     return normalize(abs(det) * N - grad);
+  }
+
+  /** the baked relief at a point on the unit sphere (see bakeRelief) */
+  float reliefTex(vec3 p) {
+    vec2 uv = vec2(atan(p.z, p.x) * 0.15915494 + 0.5, asin(clamp(p.y, -1.0, 1.0)) * 0.31830989 + 0.5);
+    return texture2D(uRelief, uv).r;
   }
 
   void main() {
@@ -307,7 +366,27 @@ const SURFACE_FRAG = /* glsl */ `
       bumpK = 0.6;
     }
 
-    vec3 N = bumpK > 0.0 ? bumped(S, h, bumpK) : S;
+    vec3 N = S;
+    if (bumpK > 0.0) {
+      if (uHasRelief > 0.0) {
+        // the slope across and down the screen, read from the baked relief
+        // either side of this point. Never over less than a texel and a half:
+        // closer than that, the difference is mostly the rounding of the
+        // stored heights, and the light picks it up as grain
+        vec3 ex = dFdx(vLocal);
+        vec3 ey = dFdy(vLocal);
+        float texel = 6.2831853 / uReliefW * length(vLocal);
+        float sx = max(1.0, 1.5 * texel / max(length(ex), 1e-6));
+        float sy = max(1.0, 1.5 * texel / max(length(ey), 1e-6));
+        float dhx = (reliefTex(normalize(vLocal + ex * sx)) - reliefTex(normalize(vLocal - ex * sx))) / (2.0 * sx);
+        float dhy = (reliefTex(normalize(vLocal + ey * sy)) - reliefTex(normalize(vLocal - ey * sy))) / (2.0 * sy);
+        // faded in as the bake lands, rather than popping
+        N = bumped(S, dhx, dhy, bumpK * uHasRelief);
+      }
+      // not baked (yet, or the device can't): smooth, with no relief. The
+      // GPU's own derivatives of the height come once per 2x2 block of
+      // pixels, and lit the relief in visible squares
+    }
     // the terminator is soft: light scatters a little past it
     float day = smoothstep(-0.14, 0.22, dot(S, L));
     vec3 col;
@@ -510,7 +589,7 @@ function Waves({ r, color, live }: { r: number; color: string; live: Live }) {
       {[0, 1, 2].map((i) => (
         <mesh key={i} ref={(m) => void (refs.current[i] = m)} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
           <ringGeometry args={[r * 1.12, r * 1.13, 128]} />
-          <meshBasicMaterial color={color} transparent side={THREE.DoubleSide} depthWrite={false} toneMapped={false} />
+          <meshBasicMaterial color={color} transparent side={THREE.DoubleSide} forceSinglePass depthWrite={false} toneMapped={false} />
         </mesh>
       ))}
     </group>
@@ -720,7 +799,6 @@ function FeatureFor({
 
 /* ── the screen ──────────────────────────────────────────────────────────── */
 
-const loader = typeof window !== "undefined" ? new THREE.TextureLoader() : null;
 
 /** Fetched through Next's image optimizer, at a size a floating screen needs:
  *  the raw screenshots are full-resolution PNGs. The address comes from Next
@@ -729,7 +807,7 @@ const loader = typeof window !== "undefined" ? new THREE.TextureLoader() : null;
  *  refused, and every screen failed in production. */
 function useScreenTexture(image: StaticImageData | undefined) {
   const tex = useMemo(() => {
-    if (!image || !loader) return null;
+    if (!image || typeof window === "undefined") return null;
     const width = 540; // drawn at 2x, so the optimizer serves 1080 wide
     const { props } = getImageProps({
       src: image,
@@ -737,7 +815,11 @@ function useScreenTexture(image: StaticImageData | undefined) {
       width,
       height: Math.round((width * image.height) / image.width),
     });
-    const t = loader.load(props.src);
+    // decoded off the main thread and sent up before the flight gets here
+    // (see texture-load)
+    const t = loadTexture(props.src, (loaded) => {
+      loaded.userData.ready = true;
+    });
     t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = 4;
     return t;
@@ -746,42 +828,339 @@ function useScreenTexture(image: StaticImageData | undefined) {
   return tex;
 }
 
-function Screen({ spot, image, color, live }: { spot: PlanetSpot; image: StaticImageData; color: string; live: Live }) {
+/* Each world projects its interface as a hologram: a cone of light from a
+   lens on its surface, and the screen built out of light at the end of it.
+   Arriving at a world the beam comes on first and the screen builds up row
+   by row from the projector's side; leaving, it collapses. The screenshot
+   stays sharp enough to read: the hologram is in the light around it (scan
+   lines finer than a pixel row of the image, a slow sweep, colour fringes
+   towards the edges, a glowing frame), not in smearing the picture. */
+
+/** world units of glow and corner marks around the picture */
+const HOLO_MARGIN = 0.22;
+
+const HOLO_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const HOLO_FRAG = /* glsl */ `
+  uniform sampler2D uMap;
+  uniform float uReady;
+  uniform vec3 uTint;
+  uniform float uTime;
+  /** how far the build has got, 0 → 1 */
+  uniform float uBuild;
+  /** the whole plane, and the picture inside it, in world units */
+  uniform vec2 uSize;
+  uniform float uMargin;
+  varying vec2 vUv;
+
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+
+  void main() {
+    vec2 p = vUv * uSize;
+    vec2 inner = uSize - 2.0 * uMargin;
+    vec2 q = (p - uMargin) / inner; // the picture's own 0–1
+    // distance outside the picture's edge (0 inside), and inside it to the edge
+    vec2 out2 = max(max(-q, q - 1.0), 0.0) * inner;
+    float outside = length(out2);
+    float toEdge = min(min(q.x, 1.0 - q.x) * inner.x, min(q.y, 1.0 - q.y) * inner.y);
+
+    // the build: rows of light rising from the projector's side
+    float front = uBuild * 1.12 - 0.06;
+    float built = smoothstep(front + 0.015, front - 0.015, q.y);
+    // its bright leading edge, across the picture only, gone once it is up
+    float across = step(0.0, q.x) * step(q.x, 1.0) * step(0.0, q.y) * step(q.y, 1.0);
+    float edgeLine = exp(-pow((q.y - front) * 70.0, 2.0)) * across * (1.0 - smoothstep(0.9, 1.0, uBuild));
+
+    // a ragged glitch just behind the building edge, and now and then after
+    float row = floor(q.y * 90.0);
+    float tick = floor(uTime * 18.0);
+    float nearFront = exp(-pow((q.y - front) * 9.0, 2.0)) * (1.0 - smoothstep(0.9, 1.0, uBuild));
+    float now = step(0.985, hash(vec2(tick, 3.7)));
+    float jolt = (hash(vec2(row, tick)) - 0.5) * (nearFront * 0.05 + now * step(0.8, hash(vec2(row * 0.3, tick))) * 0.012);
+    vec2 uv = vec2(q.x + jolt, q.y);
+
+    vec3 col = vec3(0.0);
+    float a = 0.0;
+    if (q.x >= 0.0 && q.x <= 1.0 && q.y >= 0.0 && q.y <= 1.0) {
+      // colour fringes, growing towards the edges like an imperfect lens
+      vec2 c = uv - 0.5;
+      vec2 split = c * (0.0025 + dot(c, c) * 0.006);
+      vec3 img = vec3(texture2D(uMap, uv + split).r, texture2D(uMap, uv).g, texture2D(uMap, uv - split).b);
+      img = mix(vec3(0.04, 0.07, 0.1), img, uReady);
+      // projected light: lifted a little and leaning towards the world's tint
+      float lum = dot(img, vec3(0.299, 0.587, 0.114));
+      img = mix(img, uTint * (0.25 + lum * 1.25), 0.1) * 1.05;
+      // scan lines, in screen pixels so they stay fine at any distance
+      float scan = 0.93 + 0.07 * sin(gl_FragCoord.y * 1.9);
+      // a band of brighter light sweeping slowly down
+      float sweep = exp(-pow((fract(uTime * 0.11) * 1.4 - 0.2 - (1.0 - q.y)) * 9.0, 2.0)) * 0.16;
+      col = img * scan + uTint * sweep;
+      a = 0.9;
+      // the frame, a fine line of light at the picture's edge
+      float frame = smoothstep(0.02, 0.0, toEdge);
+      col += uTint * frame * 0.9;
+    }
+    // corner marks just outside it
+    vec2 o = max(abs(p - uSize * 0.5) - inner * 0.5, 0.0);
+    vec2 cor = abs(p - uSize * 0.5) - inner * 0.5;
+    float lx = step(0.05, cor.x) * step(cor.x, 0.075) * step(-0.28, cor.y) * step(cor.y, 0.075);
+    float ly = step(0.05, cor.y) * step(cor.y, 0.075) * step(-0.28, cor.x) * step(cor.x, 0.075);
+    float bracket = max(lx, ly) * step(0.0, o.x + o.y + 0.001);
+    // a soft glow round it all
+    float glow = exp(-outside * 9.0) * 0.32 * step(0.0001, outside);
+
+    float flicker = 0.965 + 0.035 * sin(uTime * 41.0) * sin(uTime * 7.3);
+    col = col + uTint * (bracket * 1.1 + edgeLine * 2.2);
+    a = max(a * built, max(bracket * 0.9, glow) * smoothstep(0.0, 0.3, uBuild));
+    a = max(a, edgeLine * 0.9);
+    vec3 rgb = mix(uTint * 1.4, col, step(0.0001, a - glow));
+    gl_FragColor = vec4(rgb * flicker, a * flicker);
+    if (gl_FragColor.a < 0.004) discard;
+  }
+`;
+
+const HOLO_BEAM_VERT = /* glsl */ `
+  attribute float aK;
+  varying float vK;
+  void main() {
+    vK = aK;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const HOLO_BEAM_FRAG = /* glsl */ `
+  uniform vec3 uTint;
+  uniform float uTime;
+  uniform float uOn;
+  uniform float uEdge;
+  varying float vK;
+  void main() {
+    // brightest at the lens, thinning as it spreads; pulses climbing it
+    float body = pow(1.0 - vK, 1.6) * 0.75 + 0.25;
+    float pulse = 0.65 + 0.35 * sin((vK - uTime * 0.55) * 34.0);
+    float a = body * pulse * uOn * mix(0.14, 0.6, uEdge);
+    gl_FragColor = vec4(uTint * 1.3, a);
+  }
+`;
+
+function Screen({ spot, image, color, live, near }: { spot: PlanetSpot; image: StaticImageData; color: string; live: Live; near: () => number }) {
   const tex = useScreenTexture(image);
   const aspect = image.width / image.height;
   const group = useRef<THREE.Group>(null);
-  const w = spot.radius * 1.35;
+  // a phone frames each world in a narrow column: the picture is a little
+  // smaller there, and floats over the world's shoulder rather than beside it
+  const phone = useThree((s) => s.size.width < 768);
+  const w = spot.radius * (phone ? 1.15 : 1.35);
   const h = w / aspect;
-  // beside the planet, a little forward and above, facing the camera that looks at it
+  // beside the planet, a little forward and above, facing the camera that
+  // looks at it: clear of the planet's edge, so the beam crosses open space
   const base = useMemo(
     () =>
       spot.center
         .clone()
-        .addScaledVector(spot.right, spot.radius * 1.15)
-        .addScaledVector(spot.up, spot.radius * 0.85)
-        .addScaledVector(spot.eye.clone().sub(spot.center).normalize(), spot.radius * 0.7),
-    [spot],
+        .addScaledVector(spot.right, spot.radius * (phone ? 1.08 : 1.35))
+        .addScaledVector(spot.up, spot.radius * (phone ? 1.02 : 0.9))
+        .addScaledVector(spot.eye.clone().sub(spot.center).normalize(), spot.radius * 0.45),
+    [spot, phone],
   );
-  useFrame((state) => {
-    if (!group.current || !live()) return;
+  /** the lens: on the planet's visible edge, out to the side and a little
+      up, so the light rises across open space to the picture and is seen
+      side-on rather than end-on */
+  const lensAt = useMemo(
+    () =>
+      spot.center
+        .clone()
+        .addScaledVector(
+          spot.right.clone().multiplyScalar(phone ? 0.8 : 0.94).addScaledVector(spot.up, phone ? 0.6 : 0.34).normalize(),
+          spot.radius * 1.005,
+        ),
+    [spot, phone],
+  );
+
+  const holo = useMemo(
+    () => ({
+      uMap: { value: tex },
+      uReady: { value: 0 },
+      uTint: { value: new THREE.Color(color) },
+      uTime: { value: 0 },
+      uBuild: { value: 0 },
+      uSize: { value: new THREE.Vector2(w + HOLO_MARGIN * 2, h + HOLO_MARGIN * 2) },
+      uMargin: { value: HOLO_MARGIN },
+    }),
+    [tex, color, w, h],
+  );
+
+  /* The beam: a cone from the lens on the surface to the picture's corners,
+     its faces faint and its edges brighter. Five points, rewritten each
+     frame the screen moves. */
+  const beam = useMemo(() => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(15), 3));
+    geo.setAttribute("aK", new THREE.BufferAttribute(new Float32Array([0, 1, 1, 1, 1]), 1));
+    const faces = geo.clone();
+    faces.setIndex([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1]);
+    const edges = geo.clone();
+    edges.setIndex([0, 1, 0, 2, 0, 3, 0, 4]);
+    geo.dispose();
+    return { faces, edges };
+  }, []);
+  useEffect(
+    () => () => {
+      beam.faces.dispose();
+      beam.edges.dispose();
+    },
+    [beam],
+  );
+  const beamUniforms = useMemo(
+    () =>
+      [0, 1].map((edge) => ({
+        uTint: { value: new THREE.Color(color) },
+        uTime: { value: 0 },
+        uOn: { value: 0 },
+        uEdge: { value: edge },
+      })),
+    [color],
+  );
+
+  /* Written every frame through refs, never through the memoised values:
+     the same rule as the planets' own surfaces. */
+  const holoMat = useRef<THREE.ShaderMaterial>(null);
+  const faceMesh = useRef<THREE.Mesh>(null);
+  const edgeLines = useRef<THREE.LineSegments>(null);
+  const lens = useRef<THREE.Sprite>(null);
+  const work = useRef({ v: new THREE.Vector3(), lens: new THREE.Vector3(), build: 0 });
+
+  useFrame((state, delta) => {
+    if (!group.current) return;
+    // out of range it is dark, and builds afresh the next time it is reached
+    if (!live()) {
+      work.current.build = 0;
+      return;
+    }
     const t = state.clock.elapsedTime;
-    group.current.position.copy(base).addScaledVector(spot.up, Math.sin(t * 0.8 + spot.radius) * 0.12);
-    group.current.lookAt(spot.eye);
-    group.current.rotateY(-0.32);
+    const g = group.current;
+    g.position.copy(base).addScaledVector(spot.up, Math.sin(t * 0.8 + spot.radius) * 0.12);
+    g.lookAt(spot.eye);
+    g.rotateY(-0.32);
+    g.updateMatrixWorld();
+
+    // arriving it builds over a second or so; leaving it collapses faster
+    const job = work.current;
+    const target = near() < 0.4 ? 1 : 0;
+    const dt = Math.min(delta, 0.05);
+    job.build = target > job.build ? Math.min(1, job.build + dt / 1.6) : Math.max(0, job.build - dt / 0.45);
+    const k = job.build;
+    // the beam comes on first, the picture builds after it
+    const on = Math.min(1, k / 0.25);
+    const build = Math.max(0, (k - 0.18) / 0.82);
+    const hu = holoMat.current?.uniforms;
+    if (hu) {
+      hu.uTime.value = t;
+      hu.uBuild.value = 1 - (1 - build) ** 2;
+      hu.uReady.value = tex?.userData.ready ? 1 : 0;
+    }
+    for (const m of [faceMesh.current?.material, edgeLines.current?.material]) {
+      const u = (m as THREE.ShaderMaterial | undefined)?.uniforms;
+      if (!u) continue;
+      u.uTime.value = t;
+      u.uOn.value = on * on;
+    }
+    g.visible = k > 0.001;
+    if (!faceMesh.current || !edgeLines.current) return;
+
+    job.lens.copy(lensAt);
+    const pos = faceMesh.current.geometry.getAttribute("position") as THREE.BufferAttribute;
+    pos.setXYZ(0, job.lens.x, job.lens.y, job.lens.z);
+    const corners = [
+      [-w / 2, -h / 2],
+      [w / 2, -h / 2],
+      [w / 2, h / 2],
+      [-w / 2, h / 2],
+    ];
+    corners.forEach(([x, y], i) => {
+      job.v.set(x, y, 0);
+      g.localToWorld(job.v);
+      pos.setXYZ(i + 1, job.v.x, job.v.y, job.v.z);
+    });
+    pos.needsUpdate = true;
+    // the two share one position buffer's worth of points; copy it across
+    const epos = edgeLines.current.geometry.getAttribute("position") as THREE.BufferAttribute;
+    (epos.array as Float32Array).set(pos.array as Float32Array);
+    epos.needsUpdate = true;
+    if (lens.current) {
+      lens.current.position.copy(job.lens);
+      lens.current.scale.setScalar(spot.radius * (0.22 + 0.04 * Math.sin(t * 6)) * on);
+      lens.current.visible = on > 0.01;
+    }
   });
-  if (!tex) return null;
+
+  const glow = useMemo(() => {
+    if (typeof document === "undefined") return null;
+    const c = document.createElement("canvas");
+    c.width = c.height = 64;
+    const ctx = c.getContext("2d");
+    if (!ctx) return null;
+    const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grad.addColorStop(0, "rgba(255,255,255,1)");
+    grad.addColorStop(0.2, "rgba(255,255,255,0.55)");
+    grad.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 64, 64);
+    const t = new THREE.CanvasTexture(c);
+    return t;
+  }, []);
+  useEffect(() => () => glow?.dispose(), [glow]);
+
   return (
-    <group ref={group}>
-      {/* a thin lit frame, then the interface itself */}
-      <mesh position={[0, 0, -0.02]} raycast={() => null}>
-        <planeGeometry args={[w + 0.12, h + 0.12]} />
-        <meshBasicMaterial color={color} transparent opacity={0.55} toneMapped={false} />
-      </mesh>
-      <mesh raycast={() => null}>
-        <planeGeometry args={[w, h]} />
-        <meshBasicMaterial map={tex} toneMapped={false} />
-      </mesh>
-    </group>
+    <>
+      {beamUniforms.map((uniforms, edge) => {
+        const material = (
+          <shaderMaterial
+            vertexShader={HOLO_BEAM_VERT}
+            fragmentShader={HOLO_BEAM_FRAG}
+            uniforms={uniforms}
+            transparent
+            depthWrite={false}
+            blending={THREE.AdditiveBlending}
+            side={THREE.DoubleSide}
+            toneMapped={false}
+          />
+        );
+        return edge ? (
+          <lineSegments key="edges" ref={edgeLines} geometry={beam.edges} frustumCulled={false} raycast={() => null}>
+            {material}
+          </lineSegments>
+        ) : (
+          <mesh key="faces" ref={faceMesh} geometry={beam.faces} frustumCulled={false} raycast={() => null}>
+            {material}
+          </mesh>
+        );
+      })}
+      <sprite ref={lens} raycast={() => null}>
+        <spriteMaterial map={glow} color={color} transparent depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
+      </sprite>
+      <group ref={group}>
+        <mesh raycast={() => null} renderOrder={2}>
+          <planeGeometry args={[w + HOLO_MARGIN * 2, h + HOLO_MARGIN * 2]} />
+          <shaderMaterial
+            ref={holoMat}
+            vertexShader={HOLO_VERT}
+            fragmentShader={HOLO_FRAG}
+            uniforms={holo}
+            transparent
+            depthWrite={false}
+            side={THREE.DoubleSide}
+            toneMapped={false}
+          />
+        </mesh>
+      </group>
+    </>
   );
 }
 
@@ -792,6 +1171,9 @@ function World({ spot, index }: { spot: PlanetSpot; index: number }) {
   const tint = TINT[spot.slug] ?? "#22d3ee";
   const body = useRef<THREE.Mesh>(null);
   const surface = useRef<THREE.ShaderMaterial>(null);
+  const atmos = useRef<THREE.ShaderMaterial>(null);
+  /** the baked relief, once it lands (see queueRelief) */
+  const baked = useRef<{ tex: THREE.Texture; width: number } | null>(null);
   const root = useRef<THREE.Group>(null);
   const feature = useRef<THREE.Group>(null);
   const screen = useRef<THREE.Group>(null);
@@ -827,8 +1209,25 @@ function World({ spot, index }: { spot: PlanetSpot; index: number }) {
       uRingN: { value: RING_N },
       // a world with rings is shadowed by them; the rest pass 0 and skip it
       uRing: { value: new THREE.Vector2(ringed ? spot.radius * RING_SPAN[0] : 0, ringed ? spot.radius * RING_SPAN[1] : 0) },
+      uRelief: { value: null as THREE.Texture | null },
+      uHasRelief: { value: 0 },
+      uReliefW: { value: 1024 },
+      ...LOOPS(),
     };
   }, [spot, index]);
+
+  // a solid world's relief, baked once (a gas giant has none)
+  useEffect(() => {
+    const kind = uniforms.uKind.value;
+    if (kind === 0) return;
+    const stop = queueRelief(kind, uniforms.uSeed.value, (tex, width) => {
+      baked.current = { tex, width };
+    });
+    return () => {
+      stop();
+      baked.current = null;
+    };
+  }, [uniforms]);
 
   useFrame((state) => {
     if (flight.chapter !== "system") {
@@ -836,7 +1235,20 @@ function World({ spot, index }: { spot: PlanetSpot; index: number }) {
       return;
     }
     const t = state.clock.elapsedTime;
-    if (surface.current) surface.current.uniforms.uTime.value = t;
+    const mat = surface.current;
+    if (mat) {
+      mat.uniforms.uTime.value = t;
+      // the relief, handed to the material itself (each material holds its
+      // own copy of the uniforms, so writing to the shared object reaches
+      // neither), fading in over half a second once baked
+      const relief = baked.current;
+      if (relief && mat.uniforms.uRelief.value !== relief.tex) {
+        mat.uniforms.uRelief.value = relief.tex;
+        mat.uniforms.uReliefW.value = relief.width;
+      }
+      const has = mat.uniforms.uHasRelief;
+      has.value = relief ? Math.min(1, has.value + 1 / 30) : 0;
+    }
     if (body.current) body.current.rotation.y = t * 0.06 + index;
     // the world in view is lit in full; the ones ahead wait, dimmed, in the
     // dark; the ones behind are gone
@@ -845,10 +1257,12 @@ function World({ spot, index }: { spot: PlanetSpot; index: number }) {
     // camera dives past the sun
     const emerge = Math.min(1, Math.max(0, (flight.u - 0.35) / 0.65));
     if (root.current) root.current.visible = d > -1.2 && d < 3.2 && emerge > 0;
-    if (surface.current)
-      surface.current.uniforms.uDim.value = (d <= 0.5 ? 1 : Math.max(0.12, 1 - (d - 0.5) * 1.1)) * emerge;
+    const dim = (d <= 0.5 ? 1 : Math.max(0.12, 1 - (d - 0.5) * 1.1)) * emerge;
+    if (mat) mat.uniforms.uDim.value = dim;
+    // the glow dims with the world (it holds its own copy of the uniforms)
+    if (atmos.current) atmos.current.uniforms.uDim.value = dim;
     if (feature.current) feature.current.visible = d < 0.9;
-    if (screen.current) screen.current.visible = Math.abs(d) < 0.7;
+    if (screen.current) screen.current.visible = Math.abs(d) < 0.7 && !flight.dive;
   });
 
   const image = project?.image;
@@ -858,6 +1272,8 @@ function World({ spot, index }: { spot: PlanetSpot; index: number }) {
     return {
       feature: () => flight.chapter === "system" && Math.abs(at - flight.u) < 0.9,
       screen: () => flight.chapter === "system" && Math.abs(at - flight.u) < 0.7,
+      /** how far the camera is from this world's stop */
+      distance: () => Math.abs(at - flight.u),
     };
   }, [index]);
   return (
@@ -870,6 +1286,7 @@ function World({ spot, index }: { spot: PlanetSpot; index: number }) {
         <mesh scale={1.045} raycast={() => null}>
           <sphereGeometry args={[spot.radius, 64, 64]} />
           <shaderMaterial
+            ref={atmos}
             vertexShader={SURFACE_VERT}
             fragmentShader={ATMOS_FRAG}
             uniforms={uniforms}
@@ -884,15 +1301,164 @@ function World({ spot, index }: { spot: PlanetSpot; index: number }) {
         </group>
       </group>
       <group ref={screen}>
-        {image && <Screen spot={spot} image={image} color={tint} live={near.screen} />}
+        {image && <Screen spot={spot} image={image} color={tint} live={near.screen} near={near.distance} />}
       </group>
     </group>
   );
 }
 
+/* ── baked relief ────────────────────────────────────────────────────────────
+   Each solid world's height field, worked out once on the GPU into a
+   latitude/longitude texture, so lighting its relief per pixel costs three
+   texture reads rather than three runs of the noise. A bake is done a strip
+   at a time, one strip a frame, oldest world first, so it never stalls the
+   flight; until a world's is done it is lit the old way. */
+const BAKE_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = vec4(position.xy, 0.0, 1.0);
+  }
+`;
+const BAKE_FRAG = /* glsl */ `
+  uniform float uSeed;
+  uniform float uKind;
+  varying vec2 vUv;
+  ${NOISE_3D}
+  ${RELIEF_LIB}
+  void main() {
+    float lon = (vUv.x - 0.5) * 6.28318531;
+    float lat = (vUv.y - 0.5) * 3.14159265;
+    vec3 p = vec3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon));
+    gl_FragColor = vec4(reliefAt(p + vec3(uSeed), int(uKind + 0.5)), 0.0, 0.0, 1.0);
+  }
+`;
+/** rows baked per frame */
+const BAKE_ROWS = 32;
+type BakeJob = (gl: THREE.WebGLRenderer) => boolean;
+const bakeQueue: BakeJob[] = [];
+let bakeRig: { scene: THREE.Scene; camera: THREE.Camera; quad: THREE.Mesh } | null = null;
+
+function queueRelief(kind: number, seed: number, onDone: (tex: THREE.Texture, width: number) => void) {
+  let rt: THREE.WebGLRenderTarget | null = null;
+  let row = 0;
+  let cancelled = false;
+  const material = new THREE.ShaderMaterial({
+    vertexShader: BAKE_VERT,
+    fragmentShader: BAKE_FRAG,
+    uniforms: { uSeed: { value: seed }, uKind: { value: kind }, ...LOOPS() },
+    depthTest: false,
+    depthWrite: false,
+  });
+  // the bake's shader, compiled before the first strip (see below)
+  let shader: "no" | "wait" | "ok" = "no";
+  const job: BakeJob = (gl) => {
+    if (cancelled) return true;
+    if (!rt) {
+      // a float target to draw into; without one, the world keeps the old way
+      const ext = gl.extensions;
+      if (!gl.capabilities.isWebGL2 || !(ext.has("EXT_color_buffer_float") || ext.has("EXT_color_buffer_half_float"))) return true;
+      // craters want the finest grain. A phone gets the same: at half, one
+      // texel of relief spanned several pixels near the shadow line, and the
+      // light stepped texel to texel there in visible squares
+      const w = kind === 3 ? 2048 : 1024;
+      // full floats where they can be filtered, half where they can't
+      const full = ext.has("EXT_color_buffer_float") && ext.has("OES_texture_float_linear");
+      rt = new THREE.WebGLRenderTarget(w, w / 2, {
+        type: full ? THREE.FloatType : THREE.HalfFloatType,
+        format: THREE.RedFormat,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        wrapS: THREE.RepeatWrapping,
+        wrapT: THREE.ClampToEdgeWrapping,
+        generateMipmaps: false,
+        depthBuffer: false,
+      });
+    }
+    if (!bakeRig) {
+      const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+      quad.frustumCulled = false;
+      const scene = new THREE.Scene();
+      scene.add(quad);
+      bakeRig = { scene, camera: new THREE.Camera(), quad };
+    }
+    bakeRig.quad.material = material;
+    /* The bake's shader is handed to the browser to compile on its own
+       threads, and the first strip waits for it: compiled by the first
+       strip instead, it held the page for half a second, just after the
+       intro had handed over. Compiled for the same kind of target it draws
+       into, so it is the very program the strips will use (the bakes after
+       the first share it, and find it ready). */
+    if (shader !== "ok") {
+      if (shader === "no") {
+        shader = "wait";
+        const was = gl.getRenderTarget();
+        gl.setRenderTarget(rt);
+        let ready: Promise<unknown> = Promise.resolve();
+        try {
+          ready = gl.compileAsync(bakeRig.scene, bakeRig.camera);
+        } catch {
+          // nothing lost: the first strip compiles it
+        }
+        gl.setRenderTarget(was);
+        const go = () => void (shader = "ok");
+        ready.then(go, go);
+      }
+      return false;
+    }
+    rt.scissor.set(0, row, rt.width, BAKE_ROWS);
+    rt.scissorTest = true;
+    const before = gl.getRenderTarget();
+    const autoClear = gl.autoClear;
+    gl.autoClear = false;
+    gl.setRenderTarget(rt);
+    gl.render(bakeRig.scene, bakeRig.camera);
+    gl.setRenderTarget(before);
+    gl.autoClear = autoClear;
+    row += BAKE_ROWS;
+    if (row < rt.height) return false;
+    rt.scissorTest = false;
+    onDone(rt.texture, rt.width);
+    return true;
+  };
+  bakeQueue.push(job);
+  return () => {
+    cancelled = true;
+    material.dispose();
+    rt?.dispose();
+  };
+}
+
+/* The bakes wait until the intro film has handed over and the hero's
+   planets have been flung into orbit: those worlds are far down the page,
+   and a strip baked every frame in the middle of the launch is what made it
+   stutter. A returning visitor (no film: the root is marked data-booted
+   before first paint) bakes at once. */
+let bakeAfter = Infinity;
+if (typeof window !== "undefined") {
+  if (document.documentElement.hasAttribute("data-booted")) bakeAfter = 0;
+  else window.addEventListener("boot-complete", () => (bakeAfter = Math.min(bakeAfter, performance.now() + 2600)), { once: true });
+}
+
+/** works through the bake queue, one strip a frame */
+function ReliefBaker() {
+  const gl = useThree((s) => s.gl);
+  const asked = useRef(0);
+  useFrame(() => {
+    // loaded after the hand-over (the film skipped at once): the session
+    // already says it is over, so the bakes start a moment later
+    if (bakeAfter === Infinity && asked.current++ % 30 === 0 && readStore("session", "booted") === "1") bakeAfter = performance.now() + 2600;
+    if (performance.now() < bakeAfter) return;
+    const job = bakeQueue[0];
+    if (job && job(gl)) bakeQueue.shift();
+  });
+  return null;
+}
+
 export function ProjectPlanets() {
   return (
     <>
+      <ReliefBaker />
       {planetLayout.map((spot, i) => (
         <World key={spot.slug} spot={spot} index={i} />
       ))}

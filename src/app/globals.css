@@ -943,29 +943,38 @@ textarea:focus-visible {
   opacity: 0.6;
 }
 
-/* ── the opening (the first-visit Big Bang, see preloader) ──────────────── */
-/* title cards: each letter rises into place a beat after the last. Opacity
-   and movement only: a blur per letter would repaint every letter on every
-   frame, over a canvas that is itself repainting every frame. */
-@keyframes film-letter {
-  from { opacity: 0; transform: translateY(0.35em); }
-  to { opacity: 1; transform: none; }
-}
-.film-letter {
-  display: inline-block;
-  animation: film-letter 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) both;
-  animation-delay: calc(var(--i) * 13ms);
-}
-/* the skip hint, arriving once the film has started rather than with it */
+/* ── the opening (the first-visit film, see preloader) ─────────────────── */
+/* the point of light, breathing while the film gets ready (the film then
+   drives it itself) */
+@keyframes intro-point { from { scale: 0.55; } to { scale: 0.8; } }
+.intro-point { animation: intro-point 0.8s ease-in-out infinite alternate; }
+/* the skip hint and the sound toggle, arriving once the film has started
+   rather than with it */
 @keyframes film-hint { from { opacity: 0; } }
 .film-hint { animation: film-hint 0.8s ease 1s both; }
-@keyframes ign-in {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: none; }
+/* the intro's name as solid type (see preloader): bright white light with a
+   glow of the site's colour; the sweep over it on a layer of its own, so
+   only the sweep repaints */
+.film-name { will-change: transform; }
+/* while the film's name glides onto the hero's, the hero's own waits */
+html[data-filming] #hero-name { opacity: 0; }
+.film-name-ink {
+  color: #f6f9ff;
+  text-shadow: 0 0 14px color-mix(in oklab, var(--accent) 55%, transparent), 0 0 42px color-mix(in oklab, var(--accent) 18%, transparent);
 }
-.ign-doors > * { animation: ign-in 700ms cubic-bezier(0.2, 0.7, 0.2, 1) 500ms both; }
-.ign-doors > :nth-child(2) { animation-delay: 800ms; }
-.ign-doors.ign-leaving > * { opacity: 0; transform: translateY(-6px); transition: opacity 260ms ease, transform 260ms ease; animation: none; }
+.film-name-cover { will-change: transform; }
+.film-name-sheen {
+  color: transparent;
+  background: linear-gradient(100deg, transparent 38%, #fff 50%, transparent 62%) no-repeat;
+  background-size: 250% 100%;
+  background-position: 130% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  opacity: 0;
+  will-change: opacity;
+}
+.film-name-sheen.is-lit { animation: hero-name-sheen 0.95s cubic-bezier(0.45, 0, 0.2, 1) both; }
+/* the sound toggle's level meter: moving while sound is on, flat while off */
 .ign-eq i {
   display: block;
   width: 3px;
@@ -977,14 +986,10 @@ textarea:focus-visible {
 .ign-eq i:nth-child(2) { height: 100%; animation-delay: -600ms; }
 .ign-eq i:nth-child(3) { height: 65%; animation-delay: -400ms; }
 .ign-eq i:nth-child(4) { height: 30%; animation-delay: -800ms; }
+.ign-eq-off i { animation: none; transform: scaleY(0.3); }
 @keyframes ign-eq { from { transform: scaleY(0.3); } to { transform: scaleY(1); } }
-.ign-auto { transform: scaleX(0); animation: ign-auto linear forwards; }
-@keyframes ign-auto { to { transform: scaleX(1); } }
-/* the silent door's countdown: a ring that closes as the seconds run out */
-.ign-ring { stroke-dasharray: 100; stroke-dashoffset: 100; animation: ign-ring linear forwards; filter: drop-shadow(0 0 3px rgba(103, 232, 249, 0.8)); }
-@keyframes ign-ring { to { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .ign-eq i, .film-letter, .ign-doors > * { animation: none; }
+  .ign-eq i { animation: none; }
 }
 
 /* ── selected work: a stage lit in the project's colour (--tint) ──────────── */
@@ -1242,9 +1247,109 @@ textarea:focus-visible {
 }
 
 /* ── hidden signals ───────────────────────────────────────────────────────── */
+/* the hero's name (see HeroName in hero.tsx): it comes into focus as the
+   page paints, then one sweep of light passes over it when the hero takes over */
+.hero-name-ink {
+  display: inline-block;
+  /* backwards only: once it has arrived nothing is left on the name (a mask
+     or a filter kept on it would cut its glow off at its box) */
+  animation: hero-name-in 1.1s cubic-bezier(0.22, 1, 0.36, 1) 0.1s backwards;
+}
+@keyframes hero-name-in {
+  from { opacity: 0; filter: blur(14px); transform: translateY(0.14em) scale(0.985); }
+  to { opacity: 1; filter: blur(0); transform: none; }
+}
+.hero-name-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: transparent;
+  text-shadow: none;
+  background: linear-gradient(100deg, transparent 38%, color-mix(in oklab, var(--accent) 55%, white) 50%, transparent 62%) no-repeat;
+  background-size: 250% 100%;
+  background-position: 130% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  opacity: 0;
+}
+.hero-name-sheen.is-lit { animation: hero-name-sheen 1.6s cubic-bezier(0.45, 0, 0.2, 1) 0.25s both; }
+@keyframes hero-name-sheen {
+  0% { background-position: 130% 0; opacity: 0; }
+  12% { opacity: 0.9; }
+  85% { opacity: 0.9; }
+  100% { background-position: -30% 0; opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-name-ink { animation: none; }
+  .hero-name-sheen.is-lit { animation: none; }
+}
+
+/* the approach readout among the worlds (see WorldReadout in descent.tsx):
+   on settling into orbit the bar and the word flash in the world's colour */
+.world-readout { --flash: 0; }
+.world-readout .world-bar { box-shadow: 0 0 calc(var(--flash) * 10px) var(--tint); }
+.world-readout .world-word { color: color-mix(in oklab, var(--fg) 50%, var(--tint) calc(var(--flash) * 100%)); }
+.world-readout[data-locked] .world-word { color: var(--tint); }
+.world-readout:not([data-locked]) .world-dot { animation: world-blink 0.9s steps(2, jump-none) infinite; }
+@keyframes world-blink { 50% { opacity: 0.2; } }
+@media (prefers-reduced-motion: reduce) {
+  .world-readout .world-dot { animation: none !important; }
+}
+
+/* a world in the chart's list view: lit from the upper left, in the
+   project's own colour (--c), with a thin bright limb */
+.chart-world {
+  background: radial-gradient(circle at 34% 30%, color-mix(in oklab, var(--c) 35%, white) 0%, var(--c) 32%, color-mix(in oklab, var(--c) 30%, black) 72%, #000 100%);
+  box-shadow: 0 0 18px -4px var(--c), inset -3px -4px 8px rgba(0, 0, 0, 0.55);
+  transition: box-shadow 0.4s;
+}
+.group:hover .chart-world { box-shadow: 0 0 26px -2px var(--c), inset -3px -4px 8px rgba(0, 0, 0, 0.55); }
+
+/* the copy email button (see copy-email.tsx): three lines in a window one
+   line tall, rolled up to say what a click does, then that it's done */
+.copy-mail-window { display: block; height: 1.3em; overflow: hidden; line-height: 1.3em; }
+.copy-mail-roll { display: flex; flex-direction: column; align-items: center; transition: transform 0.45s cubic-bezier(0.65, 0, 0.35, 1); }
+.copy-mail-roll > span { height: 1.3em; white-space: nowrap; }
+@media (hover: hover) {
+  .copy-mail:hover .copy-mail-roll { transform: translateY(-1.3em); }
+}
+.copy-mail:focus-visible .copy-mail-roll { transform: translateY(-1.3em); }
+.copy-mail[data-state="copied"] .copy-mail-roll,
+.copy-mail[data-state="failed"] .copy-mail-roll { transform: translateY(-2.6em); }
+@media (prefers-reduced-motion: reduce) {
+  .copy-mail-roll { transition: none; }
+}
+
+/* the altitude ruler (see altitude-ruler.tsx): the marks are short bright
+   ticks at rest, and open into numbered labels as the cursor comes near */
+.alt-ruler .alt-label { opacity: var(--live); }
+/* opened, a soft dark wash behind the labels, so they read over whatever
+   the page has at its edge */
+.alt-ruler::before {
+  content: "";
+  position: absolute;
+  inset: 0 -5rem 0 0;
+  background: linear-gradient(to right, color-mix(in oklab, var(--bg) 92%, transparent) 40%, transparent);
+  opacity: var(--open);
+  pointer-events: none;
+}
+.alt-ruler .alt-now { box-shadow: 0 0 8px var(--accent); }
+.alt-ruler .alt-name { color: var(--fg); opacity: calc(var(--open) * 0.75); transition: opacity 0.2s; }
+.alt-ruler .alt-mark[data-on] .alt-name { color: var(--accent); opacity: var(--open); }
+.alt-ruler .alt-mark:hover .alt-name { opacity: 1; }
+.alt-ruler .alt-tick { transition: width 0.3s, background-color 0.3s; }
+.alt-ruler .alt-mark[data-on] .alt-tick { background: var(--accent); }
+.alt-ruler .alt-mark:hover .alt-tick { width: 18px; }
+@media (prefers-reduced-motion: reduce) {
+  .alt-ruler .alt-name, .alt-ruler .alt-tick { transition: none; }
+}
+
+/* under the header, where it covers no content (at the foot of the screen it
+   sat over the footer's last line). The animation does the centring: a
+   translate class as well would shift it twice. */
 .sig-toast { animation: sig-in 500ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 @keyframes sig-in {
-  from { opacity: 0; transform: translate(-50%, 16px) scale(0.96); }
+  from { opacity: 0; transform: translate(-50%, -12px) scale(0.96); }
   to { opacity: 1; transform: translate(-50%, 0) scale(1); }
 }
 

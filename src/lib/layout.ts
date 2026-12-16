@@ -22,7 +22,7 @@ export type Box = {
 
 type Stored = { top: number; left: number; width: number; height: number; pinned: boolean } | null;
 
-const IDS = ["work", "all-work", "capabilities", "experience", "about", "contact", "portrait-slot"] as const;
+const IDS = ["work", "all-work", "capabilities", "experience", "about", "contact", "other-side", "portrait-slot"] as const;
 export type SectionId = (typeof IDS)[number];
 
 const stored = new Map<SectionId, Stored>();
