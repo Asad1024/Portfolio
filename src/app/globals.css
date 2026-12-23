@@ -84,15 +84,23 @@ html.lenis body {
 .lenis.lenis-smooth {
   scroll-behavior: auto !important;
 }
-.lenis.lenis-stopped {
-  overflow: hidden;
-}
+/* (a stopped page keeps its overflow and scrollbar: see use-scroll-lock) */
 
 body {
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-sans);
   overflow-x: hidden;
+}
+
+/* Decorations that reach past the edge (a case study's planet orbit) must
+   not widen the page: with only the body's overflow-x hidden, a phone's
+   browser still grew the layout viewport by the overhang and let a sideways
+   swipe pan the whole page. clip on both, which (unlike hidden) makes
+   neither a scroll container, so sticky sections keep working. */
+html,
+body {
+  overflow-x: clip;
 }
 
 ::selection {
@@ -361,130 +369,6 @@ body::after {
   [contenteditable="true"] {
     cursor: text;
   }
-
-  /* Once the drawn pointer (components/cursor) is running, the system one
-     steps aside everywhere except text fields, where the caret stays. */
-  html.has-cursor,
-  html.has-cursor * {
-    cursor: none !important;
-  }
-  html.has-cursor input,
-  html.has-cursor textarea,
-  html.has-cursor [contenteditable="true"] {
-    cursor: text !important;
-  }
-}
-
-/* ── the drawn pointer ── */
-.cur {
-  position: fixed;
-  left: 0;
-  top: 0;
-  z-index: 2147483000;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.2s ease;
-  will-change: transform;
-}
-.cur[data-shown="1"] { opacity: 1; }
-.cur[data-mode="text"] { opacity: 0; }
-.cur-dot {
-  width: 6px;
-  height: 6px;
-  margin: -3px 0 0 -3px;
-  border-radius: 999px;
-  background: #fff;
-  box-shadow: 0 0 0 1px rgba(4, 5, 10, 0.55), 0 0 12px 2px rgba(34, 211, 238, 0.65);
-}
-.cur-dot[data-mode="label"] { opacity: 0; }
-.cur-ring {
-  scale: 1;
-  transition: opacity 0.2s ease, scale 0.25s cubic-bezier(0.2, 0.7, 0.2, 1);
-}
-.cur-ring[data-pressed="1"] { scale: 0.82; }
-.cur-shape {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 34px;
-  height: 34px;
-  translate: -50% -50%;
-  border-radius: 999px;
-  border: 1px solid rgba(232, 236, 245, 0.38);
-  box-shadow: 0 0 0 1px rgba(4, 5, 10, 0.25);
-  transition: width 0.35s cubic-bezier(0.2, 0.7, 0.2, 1), height 0.35s cubic-bezier(0.2, 0.7, 0.2, 1),
-    background-color 0.3s ease, border-color 0.3s ease;
-}
-.cur-ring[data-mode="link"] .cur-shape {
-  width: 52px;
-  height: 52px;
-  border-color: rgba(34, 211, 238, 0.75);
-  background-color: rgba(34, 211, 238, 0.08);
-}
-.cur-ring[data-mode="label"] .cur-shape {
-  width: 74px;
-  height: 74px;
-  border-color: transparent;
-  background-color: rgba(34, 211, 238, 0.92);
-  box-shadow: 0 10px 30px -8px rgba(34, 211, 238, 0.6);
-}
-/* a moon on the ring's orbit */
-.cur-orbit {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 34px;
-  height: 34px;
-  translate: -50% -50%;
-  animation: cur-orbit 2.6s linear infinite;
-  transition: width 0.35s cubic-bezier(0.2, 0.7, 0.2, 1), height 0.35s cubic-bezier(0.2, 0.7, 0.2, 1), opacity 0.2s ease;
-}
-.cur-orbit > span {
-  position: absolute;
-  left: 50%;
-  top: -2px;
-  width: 4px;
-  height: 4px;
-  margin-left: -2px;
-  border-radius: 999px;
-  background: #22d3ee;
-  box-shadow: 0 0 8px 1px rgba(34, 211, 238, 0.9);
-}
-.cur-ring[data-mode="link"] .cur-orbit { width: 52px; height: 52px; animation-duration: 1.3s; }
-.cur-ring[data-mode="label"] .cur-orbit { opacity: 0; }
-@keyframes cur-orbit { to { rotate: 360deg; } }
-.cur-label {
-  position: absolute;
-  left: 0;
-  top: 0;
-  translate: -50% -50%;
-  font: 600 10.5px/1 var(--font-geist-mono, ui-monospace), monospace;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: #04121a;
-  white-space: nowrap;
-  opacity: 0;
-  transition: opacity 0.2s ease;
-}
-.cur-ring[data-mode="label"] .cur-label { opacity: 1; transition-delay: 0.08s; }
-.cur-ripple {
-  position: fixed;
-  left: 0;
-  top: 0;
-  z-index: 2147482999;
-  width: 10px;
-  height: 10px;
-  margin: -5px 0 0 -5px;
-  border-radius: 999px;
-  border: 1px solid rgba(34, 211, 238, 0.8);
-  pointer-events: none;
-  animation: cur-ripple 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
-}
-@keyframes cur-ripple {
-  to { scale: 6; opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cur-orbit { animation: none; }
 }
 
 /* ── architecture pipeline ──────────────────────────────────────────────
@@ -562,6 +446,17 @@ html[data-booted] [data-boot-cover] {
   display: none;
 }
 
+/* Without JavaScript nothing will ever lift the intro's cover, swap in the
+   flown Capabilities, or play the entrances that start from hidden, so the
+   page would stay black. Show what the server rendered, as it is. */
+@media (scripting: none) {
+  [data-boot-cover] { display: none !important; }
+  [data-provisional] { visibility: visible !important; }
+  [style*="opacity:0"] { opacity: 1 !important; filter: none !important; transform: none !important; }
+  [style*="translateY(105%)"] { transform: none !important; }
+  .hero-in { opacity: 1 !important; translate: none !important; }
+}
+
 /* One visible focus ring for every keyboard stop, in the accent. Mouse clicks
    don't show it (focus-visible), so it never decorates a pointer user. */
 :focus-visible {
@@ -575,65 +470,47 @@ textarea:focus-visible {
   outline: none;
 }
 
-/* ── arrival ─────────────────────────────────────────────────────────────────
-   The moment the hero lands: a flash at the star, then two rings of light
-   racing out past the edges of the screen. Played once per mount; transforms
-   and opacity only. */
-@keyframes ignite {
-  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.2); }
-  18% { opacity: 1; }
-  100% { opacity: 0; transform: translate(-50%, -50%) scale(2.6); }
+/* (the arrival's flash and shock waves are drawn in the 3D scene: see
+   LaunchWaves in space/solar-system) */
+
+/* ── your constellation (components/visitor-sky) ──────────────────────────
+   In the open sky of the hero: between the name and the system on a wide
+   screen, over the top right on a phone. The stars and lines fade and draw
+   in once; only this visit's star keeps moving, a slow breath. */
+.visitor-sky {
+  left: 36%;
+  top: 8.5%;
+  width: 30%;
 }
-.ignite {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 46vmin;
-  height: 46vmin;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.95), color-mix(in oklab, var(--accent) 60%, transparent) 30%, transparent 68%);
-  animation: ignite 1.4s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
+@media (max-width: 767px) {
+  .visitor-sky { left: 58%; top: 8.2%; width: 38%; }
 }
-/* The wave is drawn as a gradient on a 120vmax disc, scaled to 1.92 so it
-   ends the same 230vmax across. It used to be a 230vmax element with a
-   border and two blurred box-shadows: a layer some 4,400px square whose
-   shadows had to be blurred at full size, starting on the very frame the
-   name began to decode. On integrated graphics that alone dropped the
-   hand-over from the film to about 30fps. A gradient has no blur to work
-   out, and the disc is a quarter of the pixels. The line sits just inside
-   the edge so its outer glow still fits within the disc. */
-@keyframes shockwave {
-  0% { opacity: 0.95; transform: translate(-50%, -50%) scale(0.04); }
-  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.92); }
+.visitor-line {
+  fill: none;
+  stroke: rgba(165, 243, 252, 0.32);
+  stroke-width: 0.22;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 1.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
-.shockwave {
-  --sw-line: color-mix(in oklab, var(--accent) 75%, transparent);
-  --sw-glow: var(--ring);
-  --sw-inner: color-mix(in oklab, var(--accent) 18%, transparent);
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 120vmax;
-  height: 120vmax;
-  border-radius: 50%;
-  background: radial-gradient(
-    closest-side,
-    transparent 93%,
-    var(--sw-inner) 96.85%,
-    var(--sw-line) 96.95%,
-    var(--sw-line) 97.1%,
-    var(--sw-glow) 97.25%,
-    transparent 100%
-  );
-  opacity: 0;
-  animation: shockwave 2.1s cubic-bezier(0.12, 0.6, 0.2, 1) 0.08s forwards;
+.visitor-line.is-now { stroke: rgba(165, 243, 252, 0.16); }
+.visitor-sky[data-drawn="1"] .visitor-line { stroke-dashoffset: 0; }
+.visitor-star { opacity: 0; transition: opacity 0.9s ease; }
+.visitor-sky[data-drawn="1"] .visitor-star { opacity: 1; }
+.visitor-core { fill: var(--c); }
+.visitor-halo { fill: var(--c); opacity: 0.12; }
+.visitor-hit { fill: transparent; pointer-events: all; cursor: help; }
+.visitor-star.is-now .visitor-core { animation: visitor-form 2.6s ease-in-out infinite; }
+.visitor-star.is-now .visitor-halo { opacity: 0.06; }
+@keyframes visitor-form {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 0.85; }
 }
-.shockwave-late {
-  --sw-line: color-mix(in oklab, var(--violet) 70%, transparent);
-  --sw-glow: color-mix(in oklab, var(--violet) 45%, transparent);
-  --sw-inner: transparent;
-  animation-delay: 0.38s;
-  animation-duration: 2.5s;
+.visitor-note { opacity: 0; transition: opacity 1s ease 1.4s; }
+.visitor-sky[data-drawn="1"] .visitor-note { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .visitor-star.is-now .visitor-core { animation: none; opacity: 0.6; }
+  .visitor-line { transition: none; }
 }
 
 /* ── Asad's Assistant ────────────────────────────────────────────────────────

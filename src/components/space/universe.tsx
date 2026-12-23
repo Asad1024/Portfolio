@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { cruise, stepCruise } from "@/lib/cruise";
+import { CruiseControls } from "../cruise-controls";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Stars } from "@react-three/drei";
 import * as THREE from "three";
@@ -267,6 +269,8 @@ function Rig({ still }: { still: boolean }) {
   }, [hero.size, size.width, size.height]);
 
   const pointer = useRef<Pointer>({ x: 0, y: 0, sx: 0, sy: 0 });
+  // scratch for the held flight, never reallocated
+  const fly = useMemo(() => ({ dir: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3() }), []);
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
       pointer.current.x = (e.clientX / window.innerWidth) * 2 - 1;
@@ -302,9 +306,11 @@ function Rig({ still }: { still: boolean }) {
     /* ── the other places: their own cameras, reached by warp ── */
     if (scene && scene.chapter !== "system" && !flight.dive) {
       flight.chapter = scene.chapter;
+      sound.place(scene.chapter);
       flight.exit = scene.exit;
       const ease = 1 - Math.exp(-dt * 5.5);
-      flight.warp += (scene.warp - flight.warp) * (1 - Math.exp(-dt * 9));
+      // (soft: a fast scroll into a new place must not snap the streaks on)
+      flight.warp += (scene.warp - flight.warp) * (1 - Math.exp(-dt * 4));
       if (scene.chapter === "supernova") {
         flight.nova += (scene.nova - flight.nova) * ease;
         placeNova(pose, shot, scene.novaBehind, w, h, state.clock.elapsedTime);
@@ -317,7 +323,11 @@ function Rig({ still }: { still: boolean }) {
         flight.sig += (scene.sig - flight.sig) * ease;
         placeSignal(pose, shot, w, h);
       } else {
-        flight.hole += (scene.hole - flight.hole) * ease;
+        // the fall is never rushed: however fast the page is flung, the
+        // camera falls at most this fast, so the whole fall is always seen
+        const step = (scene.hole - flight.hole) * (1 - Math.exp(-dt * 3.2));
+        const most = dt * 0.42;
+        flight.hole += Math.max(-most, Math.min(most, step));
         if (placeHole(pose, shot, w) < 0.5) sway(pose, p, 0.7);
       }
       aim();
@@ -326,6 +336,7 @@ function Rig({ still }: { still: boolean }) {
 
     /* ── the system and the Descent ── */
     flight.chapter = "system";
+    sound.place("system");
     flight.warp += (0 - flight.warp) * (1 - Math.exp(-dt * 9));
     if (!flight.dive) {
       flight.target = scene ? scene.target : 0;
@@ -404,10 +415,30 @@ function Rig({ still }: { still: boolean }) {
 
     /** put the camera where the pose and shot say */
     function aim() {
-      sound.warp(flight.warp);
+      stepCruise(dt);
+      sound.warp(Math.max(flight.warp, cruise.power * 0.6));
+      // held to fly (lib/cruise): on into the view and steered, banking into
+      // the turn; nothing at all once it has eased home
+      const c = cruise.power;
+      if (c > 0 || cruise.travel > 0) {
+        fly.dir.subVectors(pose.look, pose.eye);
+        const reach = fly.dir.length();
+        fly.dir.normalize();
+        fly.right.crossVectors(fly.dir, cam.up).normalize();
+        fly.up.crossVectors(fly.right, fly.dir);
+        pose.eye.addScaledVector(fly.dir, reach * cruise.travel);
+        const left = reach * (1 - cruise.travel);
+        pose.look
+          .copy(pose.eye)
+          .addScaledVector(fly.dir, left)
+          .addScaledVector(fly.right, left * cruise.sx * 0.55)
+          .addScaledVector(fly.up, -left * cruise.sy * 0.4);
+      }
       cam.position.copy(pose.eye);
       cam.lookAt(pose.look);
-      if (Math.abs(cam.fov - shot.fov) > 0.01) cam.fov = shot.fov;
+      if (c > 0) cam.rotateZ(-cruise.sx * 0.32 * c);
+      const fov = shot.fov + c * 16;
+      if (Math.abs(cam.fov - fov) > 0.01) cam.fov = fov;
       cam.setViewOffset(w, h, (0.5 - shot.x) * w, (0.5 - shot.y) * h, w, h);
       cam.updateProjectionMatrix();
       flight.distance = pose.eye.length();
@@ -430,36 +461,51 @@ function FarStars() {
   );
 }
 
-/* The first frame draws every part of the scene, hidden or out of shot,
-   once. A shader is compiled the first time something drawn with it is
-   drawn, and on Windows that compile is slow; left alone, the parts that
-   start hidden (the supernova, the black hole, the stations) each compiled
-   the moment the scroll first reached them, and held the scroll there.
-   The first frame is drawn before the scene is shown (it fades in once a
-   frame has landed) and, on a first visit, before the intro film starts,
-   so its cost goes where nobody is looking. After it, everything is put
-   back as it was. Mounted last, so it has the frame's final say. */
-function WarmUp() {
-  const done = useRef(false);
-  useFrame(({ scene }) => {
-    if (done.current) return;
-    done.current = true;
-    const kept: [THREE.Object3D, boolean, boolean][] = [];
+/* Every shader the scene will ever use is compiled up front, hidden parts
+   included (the supernova, the black hole, the stations): a shader is
+   otherwise compiled the first time something drawn with it is drawn, and
+   on Windows that compile is slow, so each part held the scroll the moment
+   it was first reached. The compile is asked for without drawing and waited
+   on off the main thread (KHR_parallel_shader_compile, through
+   compileAsync): drawing everything once instead, as this used to, made the
+   browser wait for every program at once, a single frame of five seconds
+   during which the page took no input. In production the renderer also
+   stops reading back each program's log (set where the canvas is created).
+   onDone says when every program is ready: the scene only reports itself
+   ready after that, so the intro film (which waits for it) never plays over
+   a GPU still compiling. On a first visit, before the browser has any of
+   them cached, those compiles had landed on the launch and stalled it. */
+function WarmUp({ onDone }: { onDone?: () => void }) {
+  const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
+  const camera = useThree((s) => s.camera);
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    let live = true;
+    // compile walks only what is visible: show everything for the moment
+    // the compile is asked for (synchronously, before the promise), then
+    // put it all back before anything is drawn
+    const kept: [THREE.Object3D, boolean][] = [];
     scene.traverse((o) => {
-      kept.push([o, o.visible, o.frustumCulled]);
+      kept.push([o, o.visible]);
       o.visible = true;
-      o.frustumCulled = false;
     });
-    const after = scene.onAfterRender;
-    scene.onAfterRender = function (...args: Parameters<THREE.Scene["onAfterRender"]>) {
-      scene.onAfterRender = after;
-      for (const [o, visible, culled] of kept) {
-        o.visible = visible;
-        o.frustumCulled = culled;
-      }
-      after.apply(scene, args);
+    let ready: Promise<unknown>;
+    try {
+      ready = gl.compileAsync(scene, camera);
+    } finally {
+      for (const [o, visible] of kept) o.visible = visible;
+    }
+    const done = () => {
+      if (!live) return;
+      invalidate();
+      onDone?.();
     };
-  });
+    ready.then(done, done);
+    return () => {
+      live = false;
+    };
+  }, [gl, scene, camera, invalidate, onDone]);
   return null;
 }
 
@@ -527,6 +573,31 @@ export default function Universe({
   onReady?: () => void;
 }) {
   useLaunch(launched);
+  /* Ready once a frame has been drawn and every shader is compiled (see
+     WarmUp), or after a backstop, so a slow GPU never holds the page. */
+  const gate = useRef({ frame: false, compiled: false, told: false });
+  const readyRef = useRef(onReady);
+  useEffect(() => {
+    readyRef.current = onReady;
+  }, [onReady]);
+  const tell = useCallback(() => {
+    const g = gate.current;
+    if (g.told || !g.frame || !g.compiled) return;
+    g.told = true;
+    readyRef.current?.();
+  }, []);
+  const onFrame = useCallback(() => {
+    gate.current.frame = true;
+    tell();
+  }, [tell]);
+  const onCompiled = useCallback(() => {
+    gate.current.compiled = true;
+    tell();
+  }, [tell]);
+  useEffect(() => {
+    const id = setTimeout(onCompiled, 6000);
+    return () => clearTimeout(id);
+  }, [onCompiled]);
   const accent = useAccent();
   const bodies = useBodies();
 
@@ -606,18 +677,27 @@ export default function Universe({
           // browser hands it back, which is the usual case; only a context
           // that stays lost grounds the page (the scene's boundary steps aside).
           onCreated={({ gl }) => {
+            // reading every program's log back is itself a wait on the GPU
+            // (see WarmUp); keep it for development, where errors are useful
+            if (process.env.NODE_ENV === "production") gl.debug.checkShaderErrors = false;
             const canvas = gl.domElement;
             let wait = 0;
+            // Unmounting the scene (leaving the page) loses the context on
+            // purpose: that is no failure, and must not ground the next home
+            // page the visitor comes back to. Only a canvas still on the page
+            // when the wait runs out counts.
             canvas.addEventListener("webglcontextlost", () => {
               window.clearTimeout(wait);
-              wait = window.setTimeout(() => window.dispatchEvent(new Event("scene-lost")), 5000);
+              wait = window.setTimeout(() => {
+                if (canvas.isConnected) window.dispatchEvent(new Event("scene-lost"));
+              }, 5000);
             });
             canvas.addEventListener("webglcontextrestored", () => window.clearTimeout(wait));
           }}
         >
           <Resolution levels={levels} at={level} onChange={setLevel} />
           <TextureUploader />
-          <FirstFrame onReady={onReady} />
+          <FirstFrame onReady={onFrame} />
           <Rig still={still} />
           {still && <Settle />}
           <SystemScene bodies={bodies} accent={accent} />
@@ -628,8 +708,9 @@ export default function Universe({
           {!still && <BlackHole />}
           {!still && <Warp />}
           <FarStars />
-          <WarmUp />
+          <WarmUp onDone={onCompiled} />
         </Canvas>
+        {!still && <CruiseControls />}
       </div>
     </div>
   );

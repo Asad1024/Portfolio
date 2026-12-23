@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { localSiderealDeg, projectZenith, toHorizontal } from "@/lib/sky";
+import { localSiderealDeg, projectZenith, toHorizontal, visitorPlace } from "@/lib/sky";
 import { flight } from "@/lib/flight";
 import { readStore } from "@/lib/storage";
 
-/* Page-wide starfield: the real sky over Lahore, behind every section.
+/* Page-wide starfield: the real sky over the visitor's own city (guessed
+   from their time zone, see lib/sky; Lahore's when it can't be), behind
+   every section.
 
    Each star is where it actually stands above Lahore at the moment the page
    is open — the catalogue is the naked-eye sky, positions come from local
@@ -217,12 +219,13 @@ export function Starfield() {
        horizon are kept; everything else is on the far side of the planet. */
     const aim = () => {
       if (!catalog) return;
-      const lst = localSiderealDeg(new Date());
+      const here = visitorPlace();
+      const lst = localSiderealDeg(new Date(), here.lon);
       const { STARS, CONSTELLATION_LINES } = catalog;
 
       const next: Star[] = [];
       for (let i = 0; i < STARS.length; i += 4) {
-        const { alt, az } = toHorizontal(STARS[i], STARS[i + 1], lst);
+        const { alt, az } = toHorizontal(STARS[i], STARS[i + 1], lst, here.lat);
         if (alt <= 0) continue;
         const { x, y } = projectZenith(alt, az);
         const mag = STARS[i + 2];
@@ -245,7 +248,7 @@ export function Starfield() {
       for (const line of CONSTELLATION_LINES) {
         let run: number[] = [];
         for (let i = 0; i < line.length; i += 2) {
-          const { alt, az } = toHorizontal(line[i], line[i + 1], lst);
+          const { alt, az } = toHorizontal(line[i], line[i + 1], lst, here.lat);
           if (alt <= 0) {
             if (run.length >= 4) nextLines.push(run);
             run = [];
@@ -261,7 +264,7 @@ export function Starfield() {
       const nextNamed: Named[] = [];
       const { NAMED_STARS, STAR_NAMES } = catalog;
       for (let i = 0, k = 0; i < NAMED_STARS.length; i += 4, k++) {
-        const { alt, az } = toHorizontal(NAMED_STARS[i], NAMED_STARS[i + 1], lst);
+        const { alt, az } = toHorizontal(NAMED_STARS[i], NAMED_STARS[i + 1], lst, here.lat);
         if (alt <= 0) continue;
         const { x, y } = projectZenith(alt, az);
         const mag = NAMED_STARS[i + 2];

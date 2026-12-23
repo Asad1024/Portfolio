@@ -56,14 +56,19 @@ export type SceneState = {
 
 export type Counts = { planets: number; stations: number };
 
+/** screens of scroll for each station of the flight log: the legs between
+ *  cities are long hauls, and at one screen each the map rushed past */
+export const STATION_SCREENS = 2;
+
 /** How long each pinned section is, in screens. */
 export function screensFor({ planets, stations }: Counts) {
   return {
     /** one screen per planet, plus the pull-back after the last */
     work: planets + 0.9,
     capabilities: 5.4,
-    /** a screen over the whole region first, then one per station */
-    experience: stations + 1.7,
+    /** a screen over the whole region first, then STATION_SCREENS per
+     *  station (the last one's own time is part of the 1.7) */
+    experience: 1 + (stations - 1) * STATION_SCREENS + 1.7,
     contact: 2.3,
   };
 }
@@ -153,13 +158,16 @@ export function sceneFrom(b: SceneBoxes, scrollY: number, vh: number, counts: Co
     const unit = exp.height / S.experience;
     const pre = clamp((vh * 0.6 - exp.top) / (vh * 0.6));
     // the first screen is the overview (log -1), descending to the first
-    // station (log 0); after that, one screen per station
-    const t = Math.max(0, -exp.top) / unit - 1;
+    // station (log 0); after that, STATION_SCREENS per station, with each
+    // leg spread over most of them, so the map moves with the scroll
+    // rather than rushing from one city to the next
+    const screens = Math.max(0, -exp.top) / unit - 1;
+    const t = screens < 0 ? screens : screens / STATION_SCREENS;
     const span = counts.stations - 1;
     const seg = Math.min(span, Math.floor(t));
     return elsewhere({
       chapter: "log",
-      log: t < 0 ? -1 + smoothstep(0.3, 0.95, t + 1) : t >= span ? span : seg + smoothstep(0.25, 0.8, t - seg),
+      log: t < 0 ? -1 + smoothstep(0.3, 0.95, t + 1) : t >= span ? span : seg + smoothstep(0.12, 0.88, t - seg),
       warp: (1 - pre) ** 1.5,
       opacity: clamp((exp.bottom - vh * 0.25) / (vh * 0.55)),
     });

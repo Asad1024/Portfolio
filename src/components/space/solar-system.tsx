@@ -714,6 +714,212 @@ function LaunchGroup({ children }: { children: React.ReactNode }) {
   return <group ref={ref}>{children}</group>;
 }
 
+/* ── the launch's flash and shock waves ────────────────────────────────────
+   The light that bursts from the star as the planets are flung out, and two
+   rings of it racing outward. They used to be page elements (gradient discs
+   some 3,300px across at their widest, scaled by CSS) over the scene: the
+   browser had to paint those huge layers afresh on the very frames of the
+   launch, and on a first visit that painting stalled the screen for a fifth
+   of a second at a time. Drawn here, in the scene's own pass, they are one
+   flat square each, shaded in a few instructions, with nothing to paint.
+   Same sizes, timing, easing and colours as the elements were. */
+
+/** CSS's cubic-bezier(x1, y1, x2, y2) as a function of 0–1 */
+function bezier(x1: number, y1: number, x2: number, y2: number) {
+  const at = (a: number, b: number, t: number) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
+  return (x: number) => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 24; i++) {
+      const mid = (lo + hi) / 2;
+      if (at(x1, x2, mid) < x) lo = mid;
+      else hi = mid;
+    }
+    return at(y1, y2, (lo + hi) / 2);
+  };
+}
+
+const WAVE_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+// kind 0: a ring (the shock wave's gradient stops, in fractions of its
+// radius); kind 1: the flash, white at the heart to the accent and out
+const WAVE_FRAG = /* glsl */ `
+  uniform float uKind;
+  uniform float uOpacity;
+  uniform vec4 uInner;
+  uniform vec4 uLine;
+  uniform vec4 uGlow;
+  varying vec2 vUv;
+  vec4 mixc(vec4 a, vec4 b, float t) { return mix(a, b, clamp(t, 0.0, 1.0)); }
+  void main() {
+    float r = length(vUv - 0.5) * 2.0;
+    if (r >= 1.0) discard;
+    vec4 c;
+    if (uKind < 0.5) {
+      vec4 clear = vec4(uInner.rgb, 0.0);
+      if (r < 0.93) c = clear;
+      else if (r < 0.9685) c = mixc(clear, uInner, (r - 0.93) / 0.0385);
+      else if (r < 0.9695) c = mixc(uInner, uLine, (r - 0.9685) / 0.001);
+      else if (r < 0.971) c = uLine;
+      else if (r < 0.9725) c = mixc(uLine, uGlow, (r - 0.971) / 0.0015);
+      else c = mixc(uGlow, vec4(uGlow.rgb, 0.0), (r - 0.9725) / 0.0275);
+    } else {
+      vec4 white = vec4(1.0, 1.0, 1.0, 0.95);
+      vec4 mid = vec4(uLine.rgb, 0.6);
+      if (r < 0.30) c = mixc(white, mid, r / 0.30);
+      else c = mixc(mid, vec4(uLine.rgb, 0.0), (r - 0.30) / 0.38);
+    }
+    gl_FragColor = vec4(c.rgb, c.a * uOpacity);
+  }
+`;
+
+type Wave = {
+  /** across at scale 1, from the viewport's width and height in px */
+  size: (w: number, h: number) => number;
+  delay: number;
+  duration: number;
+  ease: (x: number) => number;
+  /** scale and opacity at 0–1 of the way through */
+  scale: (e: number) => number;
+  opacity: (e: number, x: number) => number;
+  kind: 0 | 1;
+  colors: (accent: THREE.Color, violet: THREE.Color) => [THREE.Vector4, THREE.Vector4, THREE.Vector4];
+};
+const v4 = (c: THREE.Color, a: number) => new THREE.Vector4(c.r, c.g, c.b, a);
+const waveEase = bezier(0.12, 0.6, 0.2, 1);
+const WAVES: Wave[] = [
+  {
+    // the flash: 46vmin, 0.2 to 2.6, in over the first 18%, out by the end
+    size: (w, h) => 0.46 * Math.min(w, h),
+    delay: 0,
+    duration: 1400,
+    ease: bezier(0.2, 0.7, 0.2, 1),
+    scale: (e) => 0.2 + 2.4 * e,
+    opacity: (e) => (e < 0.18 ? e / 0.18 : 1 - (e - 0.18) / 0.82),
+    kind: 1,
+    colors: (a) => [v4(a, 0), v4(a, 1), v4(a, 0)],
+  },
+  {
+    size: (w, h) => 1.2 * Math.max(w, h),
+    delay: 80,
+    duration: 2100,
+    ease: waveEase,
+    scale: (e) => 0.04 + 1.88 * e,
+    opacity: (e) => 0.95 * (1 - e),
+    kind: 0,
+    colors: (a) => [v4(a, 0.18), v4(a, 0.75), v4(a, 0.45)],
+  },
+  {
+    size: (w, h) => 1.2 * Math.max(w, h),
+    delay: 380,
+    duration: 2500,
+    ease: waveEase,
+    scale: (e) => 0.04 + 1.88 * e,
+    opacity: (e) => 0.95 * (1 - e),
+    kind: 0,
+    colors: (_a, v) => [v4(v, 0), v4(v, 0.7), v4(v, 0.45)],
+  },
+];
+
+function cssColor(name: string, fallback: string) {
+  const v = typeof window === "undefined" ? "" : getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  try {
+    return new THREE.Color(v || fallback);
+  } catch {
+    return new THREE.Color(fallback);
+  }
+}
+
+function LaunchWaves({ color }: { color: string }) {
+  const refs = useRef<(THREE.Mesh | null)[]>([]);
+  const { camera, size } = useThree();
+  const geometry = useMemo(() => new THREE.PlaneGeometry(1, 1), []);
+  const materials = useMemo(() => {
+    const accent = new THREE.Color(color);
+    const violet = cssColor("--violet", "#8b5cf6");
+    return WAVES.map((w) => {
+      const [inner, line, glow] = w.colors(accent, violet);
+      return new THREE.ShaderMaterial({
+        vertexShader: WAVE_VERT,
+        fragmentShader: WAVE_FRAG,
+        uniforms: {
+          uKind: { value: w.kind },
+          uOpacity: { value: 0 },
+          uInner: { value: inner },
+          uLine: { value: line },
+          uGlow: { value: glow },
+        },
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+      });
+    });
+  }, [color]);
+  useEffect(
+    () => () => {
+      geometry.dispose();
+      materials.forEach((m) => m.dispose());
+    },
+    [geometry, materials],
+  );
+  const at = useMemo(() => new THREE.Vector3(), []);
+  const parentQ = useMemo(() => new THREE.Quaternion(), []);
+  const parentS = useMemo(() => new THREE.Vector3(), []);
+  useFrame(() => {
+    const started = launch.at >= 0 && !launch.reduced;
+    const t = started ? performance.now() - launch.at : -1;
+    WAVES.forEach((w, i) => {
+      const mesh = refs.current[i];
+      if (!mesh) return;
+      const x = (t - w.delay) / w.duration;
+      if (!started || x < 0 || x >= 1) {
+        mesh.visible = false;
+        return;
+      }
+      mesh.visible = true;
+      const e = w.ease(x);
+      // facing the camera, and sized in screen pixels at the star's depth
+      const parent = mesh.parent;
+      if (parent) {
+        parent.getWorldQuaternion(parentQ).invert();
+        parent.getWorldScale(parentS);
+      }
+      mesh.quaternion.copy(parentQ).multiply(camera.quaternion);
+      mesh.getWorldPosition(at);
+      const dist = at.distanceTo(camera.position);
+      const fov = (camera as THREE.PerspectiveCamera).fov ?? 50;
+      const worldPerPx = (2 * dist * Math.tan((fov * Math.PI) / 360)) / size.height;
+      const across = w.size(size.width, size.height) * w.scale(e) * worldPerPx;
+      mesh.scale.set(across / (parentS.x || 1), across / (parentS.y || 1), 1);
+      (mesh.material as THREE.ShaderMaterial).uniforms.uOpacity.value = w.opacity(e, x);
+    });
+  });
+  return (
+    <>
+      {WAVES.map((_, i) => (
+        <mesh
+          key={i}
+          ref={(m) => {
+            refs.current[i] = m;
+          }}
+          geometry={geometry}
+          material={materials[i]}
+          renderOrder={20 + i}
+          frustumCulled={false}
+          visible={false}
+        />
+      ))}
+    </>
+  );
+}
+
 /* Each body is its technology's mark and nothing else — no name. The marks
    are recognisable on their own, and without labels there is nothing to
    collide when two bodies pass each other. Baked into one canvas texture per
@@ -1023,6 +1229,7 @@ export function SystemScene({ bodies, accent }: { bodies: Body[]; accent: string
     <>
       <ambientLight intensity={0.16} />
       <Sun color={accent} />
+      <LaunchWaves color={accent} />
 
       {/* Brightest nearest the star and fading outward, so the eye reads the
           bands as layers leading away from the centre rather than three

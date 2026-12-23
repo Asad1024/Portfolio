@@ -1,6 +1,6 @@
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
+import { motion } from "framer-motion";
 
 /* Headline words rising into place one after another, each from behind its
    own mask, when the line scrolls into view. Words rather than letters: it
@@ -14,12 +14,16 @@ export function SplitReveal({
   className?: string;
   delay?: number;
 }) {
-  const reduced = useReducedMotion();
+  /* The same markup either way, so the server's HTML (which can't know the
+     visitor's motion setting) always hydrates: with less motion asked for,
+     MotionConfig (motion-provider) makes the rise instant. The line is read once, from a hidden
+     copy; the moving words are hidden from assistive tech (a label on a bare
+     span isn't announced reliably). */
   const words = text.split(" ");
-  if (reduced) return <span className={className}>{text}</span>;
 
   return (
-    <span className={className} aria-label={text}>
+    <span className={className}>
+      <span className="sr-only">{text}</span>
       {words.map((w, i) => (
         <span key={i} aria-hidden className="inline-block overflow-hidden pb-[0.12em] align-bottom">
           <motion.span

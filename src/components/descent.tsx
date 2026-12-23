@@ -1,6 +1,8 @@
 "use client";
 
 import { routeVeil } from "@/lib/route-veil";
+import { LiveBadge } from "./live-pulse";
+import { TuneBadge } from "./tune-flight";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { onTick } from "@/lib/ticker";
@@ -167,6 +169,8 @@ function Flight() {
             Selected work
           </p>
           <div className="flex items-baseline gap-6">
+            {p && <LiveBadge slug={p.slug} />}
+            {p && <TuneBadge slug={p.slug} />}
             <WorldReadout />
             <p className="eyebrow text-muted tabular-nums">
               <span className="text-[var(--tint)] transition-colors duration-500">
@@ -247,12 +251,11 @@ function Flight() {
                 <div className="mt-5 flex items-end justify-between gap-5 sm:mt-6">
                   <dl className="flex gap-5 sm:gap-7">
                     {p.outcome.slice(0, desktop ? 3 : 2).map((o) => (
-                      <div key={o.label} className="max-w-[8rem]">
-                        <dt className="sr-only">{o.label}</dt>
+                      <div key={o.label} className="flex max-w-[8rem] flex-col-reverse">
+                        <dt className="mt-1.5 text-xs leading-snug text-muted">{o.label}</dt>
                         <dd className="font-sans text-2xl font-semibold leading-none tracking-tight text-[var(--tint)] sm:text-[1.75rem]">
                           {o.value}
                         </dd>
-                        <dd className="mt-1.5 text-xs leading-snug text-muted">{o.label}</dd>
                       </div>
                     ))}
                   </dl>

@@ -1,6 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { SkyCaption } from "./sky-caption";
+import { TodayChip } from "./live-pulse";
+import { TuneButton } from "./tune-flight";
+import { VisitorSky } from "./visitor-sky";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
@@ -24,7 +28,8 @@ const Universe = dynamic(() => import("./space/universe"), { ssr: false });
 /* Entrance is CSS-transition driven rather than animated in JS: a throttled
    tab starves requestAnimationFrame, which would leave the hero stranded at
    opacity 0 — the worst possible failure for the first thing anyone sees. */
-const BASE = "transition-[opacity,transform] duration-700 ease-out";
+// hero-in: shown as it is when the page never runs (globals.css)
+const BASE = "hero-in transition-[opacity,transform] duration-700 ease-out";
 
 /* Whether the first-visit loader has finished is not really component state —
    it is a fact about the session that the preloader writes down and then
@@ -232,13 +237,6 @@ export function Hero() {
         {holding && (
           <span className="hold-ring pointer-events-none absolute left-1/2 top-1/2 size-40 -translate-x-1/2 -translate-y-1/2 rounded-full" />
         )}
-        {launched && (
-          <span className="pointer-events-none absolute inset-0 motion-reduce:hidden">
-            <span className="ignite" />
-            <span className="shockwave" />
-            <span className="shockwave shockwave-late" />
-          </span>
-        )}
       </div>
       {layer &&
         createPortal(
@@ -256,6 +254,9 @@ export function Hero() {
           </SceneBoundary>,
           layer,
         )}
+
+      {/* the visitor's own stars, from earlier visits (see visitor-sky) */}
+      <VisitorSky shown={ready} />
 
       <div className="relative z-10 mx-auto w-full max-w-shell px-6 pb-2 pt-20 md:pb-16 md:pt-32">
         <div className="md:max-w-[50%]">
@@ -280,6 +281,8 @@ export function Hero() {
             <span className="whitespace-nowrap">Available for work</span>
             <span aria-hidden className="hidden h-3 w-px bg-line sm:block" />
             <span className="hidden whitespace-nowrap sm:inline">Lahore, remote-first</span>
+            {/* live from GitHub: what shipped today */}
+            <TodayChip />
           </p>
 
           <h1 className="mt-7 select-none md:mt-10 font-sans font-semibold leading-[0.95] tracking-[-0.05em]">
@@ -330,6 +333,12 @@ export function Hero() {
               </Link>
             </Magnetic>
           </div>
+          {/* for a visitor hiring: light only the work that fits their role */}
+          <div className={`${BASE} ${fade} mt-5 flex flex-col gap-2`} style={at(700)}>
+            <TuneButton />
+            {/* the stars behind the page are the visitor's own */}
+            <SkyCaption />
+          </div>
 
           <dl
             className={`${BASE} ${fade} mt-16 hidden flex-wrap gap-x-10 gap-y-4 sm:flex`}
@@ -340,10 +349,9 @@ export function Hero() {
               ["5", "live AI platforms"],
               ["3+", "years in production"],
             ].map(([v, k]) => (
-              <div key={k}>
-                <dt className="sr-only">{k}</dt>
+              <div key={k} className="flex flex-col-reverse">
+                <dt className="mt-0.5 font-sans text-note text-muted">{k}</dt>
                 <dd className="font-sans text-[1.75rem] font-semibold tracking-tight text-fg">{v}</dd>
-                <dd className="mt-0.5 font-sans text-note text-muted">{k}</dd>
               </div>
             ))}
           </dl>

@@ -11,8 +11,13 @@ import { readStore, writeStore } from "@/lib/storage";
      stars    now and then a single high note from the same scale, far off
               in the reverb, like a star catching the light
      air      a hush of filtered noise that rises with the warp
-     chime    a soft bell when the camera settles on a new body, stepping
-              through the scale stop by stop
+     chime    a soft bell when the camera reaches a new place. Every place
+              has its own note (the same note every visit), so the path a
+              visitor scrolls is played as a melody of its own
+     places   the pad moves to each part of the journey's own chord: the
+              system, the supernova, the flight log, the portrait and the
+              black hole each sound different, so the scroll plays the
+              harmony too
      swell    the dive into a planet: air rising into a bright chord
      bang     the opening: a deep, round boom that blooms into the first chord
 
@@ -196,21 +201,43 @@ function hush(at: number, seconds: number, from: number, to: number, peak: numbe
   src.stop(at + seconds + 0.2);
 }
 
-/** the pad drifts to the next chord, one voice at a time */
-function drift() {
+/** the pad moves to a chord, one voice at a time; `quick` for a move the
+ *  visitor made (scrolling somewhere new), slow for the idle drift */
+function toChord(next: number, quick = false) {
   if (!ctx || !on) return;
-  chord = (chord + 1) % CHORDS.length;
+  chord = next % CHORDS.length;
   const now = ctx.currentTime;
+  const gap = quick ? 0.18 : 0.9;
+  const fade = quick ? 0.25 : 0.5;
+  const swap = quick ? 0.6 : 2;
   voices.forEach((v, i) => {
     const f = CHORDS[chord][i];
     if (Math.abs(v.a.frequency.value - f) < 0.5) return;
-    const t = now + i * 0.9 + Math.random() * 0.4;
-    v.gain.gain.setTargetAtTime(0, t, 0.5);
-    v.a.frequency.setValueAtTime(f, t + 2);
-    v.b.frequency.setValueAtTime(f, t + 2);
-    v.gain.gain.setTargetAtTime(v.level, t + 2.05, 1.1);
+    const t = now + i * gap + Math.random() * gap * 0.4;
+    v.gain.gain.setTargetAtTime(0, t, fade);
+    v.a.frequency.setValueAtTime(f, t + swap);
+    v.b.frequency.setValueAtTime(f, t + swap);
+    v.gain.gain.setTargetAtTime(v.level, t + swap + 0.05, quick ? 0.6 : 1.1);
   });
+}
+
+/** left alone in one place, the pad drifts on through the chords */
+let idleSince = 0;
+function drift() {
+  if (!ctx || !on) return;
+  if (Date.now() - idleSince > 14000) toChord(chord + 1);
   timers.push(setTimeout(drift, 15000 + Math.random() * 5000));
+}
+
+/** each part of the journey's chord */
+const PLACE_CHORD: Record<string, number> = { system: 0, supernova: 1, log: 2, signal: 3, horizon: 1 };
+let place = "";
+
+/** a steady note for a name: the same place always rings the same note */
+function noteFor(name: string) {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) | 0;
+  return SCALE[Math.abs(h) % SCALE.length];
 }
 
 /** a star, now and then */
@@ -302,9 +329,30 @@ export const sound = {
     // the pad opens up a little with speed
     padFilter.frequency.setTargetAtTime(900 + w * 900, t, 0.3);
   },
-  /** a chime for a new stop: one note of a slow melody per stop */
-  ping() {
+  /** the journey has moved into another part: the pad follows it */
+  place(name: string) {
+    if (name === place) return;
+    place = name;
+    idleSince = Date.now();
+    if (!on || !ctx || PLACE_CHORD[name] === undefined) return;
+    toChord(PLACE_CHORD[name], true);
+  },
+  /** a chime for a new stop: that place's own note, with a soft fifth under
+   *  it, so a visitor's path through the site plays as its own melody */
+  ping(name?: string) {
     if (!on || !ctx) return;
+    idleSince = Date.now();
+    if (name) {
+      const f = noteFor(name);
+      const t = ctx.currentTime + 0.01;
+      note(f, t, 0.05, 2.8, [
+        [1, 1],
+        [2, 0.18],
+        [3, 0.04],
+      ]);
+      note(f / 1.5, t + 0.09, 0.022, 2.2);
+      return;
+    }
     const f = SCALE[MELODY[melody++ % MELODY.length]];
     note(f, ctx.currentTime + 0.01, 0.055, 2.6, [
       [1, 1],

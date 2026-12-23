@@ -13,20 +13,17 @@ import { useSyncExternalStore } from "react";
 
 type Mode = "fly" | "still";
 
+/* Whether the browser has WebGL at all, read from its API rather than by
+   opening a context to try: a context is the costliest thing a page can ask
+   the graphics card for (the first one wakes the GPU process, and on a
+   laptop with two graphics chips this probe asked for the other chip than
+   the scene's, so it could switch GPUs twice), and that probe alone held
+   the page for up to 0.8s on load. A browser that has the API but still
+   can't make a context fails in the scene itself, which grounds the flight
+   (SceneBoundary), so the page ends up the same. */
 let webgl: boolean | null = null;
 function hasWebGL() {
-  if (webgl === null) {
-    try {
-      const c = document.createElement("canvas");
-      const gl = c.getContext("webgl2") || c.getContext("webgl");
-      webgl = !!gl;
-      // a probe, not a renderer: hand the context straight back (browsers
-      // cap how many may be alive at once)
-      gl?.getExtension("WEBGL_lose_context")?.loseContext();
-    } catch {
-      webgl = false;
-    }
-  }
+  if (webgl === null) webgl = typeof window.WebGL2RenderingContext !== "undefined" || typeof window.WebGLRenderingContext !== "undefined";
   return webgl;
 }
 

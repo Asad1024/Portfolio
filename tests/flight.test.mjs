@@ -33,8 +33,9 @@ test("smoothstep clamps and eases", () => {
 
 test("section lengths follow the counts", () => {
   assert.equal(S.work, 8.9);
-  assert.equal(S.experience, 4.7);
-  assert.equal(screensFor({ planets: 3, stations: 5 }).experience, 6.7);
+  // an overview screen, two screens per leg, and the last station's 1.7
+  assert.equal(S.experience, 6.7);
+  assert.equal(screensFor({ planets: 3, stations: 5 }).experience, 10.7);
 });
 
 test("no Descent on the page means the system, held", () => {
@@ -99,8 +100,9 @@ test("the flight log opens on the overview, then moves station to station", () =
   assert.equal(at(0).chapter, "log");
   close(at(0).log, -1);
   close(at(1).log, 0);
-  close(at(2).log, 1);
-  close(at(3.5).log, 2, 1e-9);
+  close(at(3).log, 1);
+  close(at(2).log, 0.5); // half way along the first leg, moving with the scroll
+  close(at(5.5).log, 2, 1e-9);
 });
 
 test("About takes the portrait only when there is a slot for it", () => {

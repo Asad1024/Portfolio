@@ -108,7 +108,7 @@ export function MissionHud() {
       if (n !== last.name && name.current) {
         name.current.textContent = n;
         // a soft bell each time the camera reaches somewhere new
-        if (last.name && label !== "Light speed") sound.ping();
+        if (last.name && label !== "Light speed") sound.ping(n);
       }
       if (label !== last.state && state.current) state.current.textContent = label;
       if (dist.current) dist.current.textContent = (flight.distance / 5).toFixed(2);

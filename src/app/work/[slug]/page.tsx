@@ -1,3 +1,4 @@
+import type { Metadata, ResolvingMetadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
 import { notFound } from "next/navigation";
@@ -16,15 +17,40 @@ export function generateStaticParams() {
   return projects.map((p) => ({ slug: p.slug }));
 }
 
-export async function generateMetadata({
-  params,
-}: {
-  params: Promise<{ slug: string }>;
-}) {
+export async function generateMetadata(
+  { params }: { params: Promise<{ slug: string }> },
+  parent: ResolvingMetadata,
+): Promise<Metadata> {
   const { slug } = await params;
   const project = projects.find((p) => p.slug === slug);
-  // the title stays the site's own (see the root layout); only the summary is per project
-  return { description: project?.tagline };
+  if (!project) return {};
+  /* Each case study is its own page to a search engine and a link preview:
+     its own canonical (inheriting the layout's "/" told crawlers every case
+     study was the home page) and its own title, which still leads with the
+     project and ends with whose it is. Metadata merges shallowly, so the
+     layout's share image is carried over by hand. */
+  const title = `${project.title} — Asad Shah`;
+  const url = `/work/${project.slug}`;
+  const inherited = await parent;
+  return {
+    title,
+    description: project.tagline,
+    alternates: { canonical: url },
+    openGraph: {
+      title,
+      description: project.tagline,
+      url,
+      siteName: "Asad Shah",
+      type: "article",
+      images: inherited.openGraph?.images,
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description: project.tagline,
+      images: inherited.twitter?.images,
+    },
+  };
 }
 
 /* ── Case study ─────────────────────────────────────────────────────────────

@@ -21,6 +21,11 @@ export type Project = {
   /** Employer to credit. Client work is always attributed. */
   company?: string;
   link?: string;
+  /** Where the product lives, for its world's live pulse (api/pulse): its
+   *  GitHub repository ("owner/name"; a private one needs a token with the
+   *  `repo` scope) and/or a public URL to check is up. Leave out to keep the
+   *  world still. */
+  live?: { repo?: string; url?: string };
   /** Statically imported from src/assets so Next optimizes and hashes it. */
   image?: StaticImageData;
   title: string;

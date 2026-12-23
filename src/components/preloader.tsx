@@ -5,6 +5,7 @@ import { useScrollLock } from "@/lib/use-scroll-lock";
 import { sound } from "@/lib/sound";
 import { readStore, writeStore } from "@/lib/storage";
 import { HERO_PULL, heroSpot, heroStarRadius, measureSettled } from "@/lib/hero-spot";
+import { getGuest, takeGuestFromUrl } from "@/lib/guest";
 
 /* ── first visit: the name, made of light ───────────────────────────────────
    It starts on its own, the moment the page loads: no doors, no choice.
@@ -30,6 +31,11 @@ import { HERO_PULL, heroSpot, heroStarRadius, measureSettled } from "@/lib/hero-
    the name to the hero, is worked out in the vertex shader from the clock,
    so a frame costs the processor a handful of numbers whatever the count,
    and a slow machine draws fewer frames, never a slower film.
+
+   With a visitor's name (lib/guest), the light writes theirs first: it
+   streams out of the galaxy into their name, holds there a moment under a
+   line of welcome, then lifts off it and streams on into mine. Everything
+   after that runs GUEST_MS later; without a name the film is as above.
 
    Sound is off unless the visitor turns it on (the toggle in the corner);
    browsers only allow it after a press anyway. Any key, wheel or tap skips.
@@ -57,6 +63,8 @@ const CLEAR_MS = 900;
 const BOOT_AFTER_LAND_MS = 450;
 const FILM_MS = LAND_MS + 1800;
 const FADE_MS = 500;
+/** how much longer the film runs when it writes a visitor's name first */
+const GUEST_MS = 2700;
 /** how long the point may breathe, waiting for the web fonts and for the
     scene behind to be built, before the film starts anyway */
 const READY_WAIT_MS = 1600;
@@ -93,6 +101,8 @@ const VERT = /* glsl */ `
   attribute vec2 aLand;
   attribute vec4 aSeed;
   attribute float aKind;
+  /** where this mote sits in the visitor's name, when there is one */
+  attribute vec3 aGuest;
 
   uniform float uT;
   uniform vec2 uView;
@@ -112,6 +122,8 @@ const VERT = /* glsl */ `
   uniform float uClear;
   /** the glow pass: the same motes, bigger and faint (0 for the motes) */
   uniform float uGlow;
+  /** GUEST_MS when the film writes a visitor's name first, else 0 */
+  uniform float uG;
 
   varying float vA;
   varying vec3 vC;
@@ -234,26 +246,46 @@ const VERT = /* glsl */ `
         // the name, measured across: the letters fill from the left
         float u = aName.x / NAME_W + 0.5;
 
-        // out of the galaxy into the letters, each on a curve through depth
+        // with a visitor's name, the light goes there first: out of the
+        // galaxy into their letters, held, glinting, and everything after
+        // runs uG later
+        vec3 from = disc;
+        float fg = 0.0;
+        float garc = 0.0;
+        if (uG > 0.0) {
+          float g0 = ${STREAM_MS.toFixed(1)} + (aGuest.x / NAME_W + 0.5) * 700.0 + aSeed.w * 420.0;
+          fg = ss(g0, g0 + 1200.0, t);
+          from = mix(disc, aGuest, fg);
+          garc = sin(fg * PI);
+          from.z += garc * (0.16 + aSeed.z * 0.2);
+          from.y += garc * (aSeed.x - 0.5) * 0.1;
+          // a slow drift while it holds, so the name breathes
+          from.y += fg * sin(t * 0.0021 + aSeed.y * 6.2832) * 0.006;
+        }
+        float tn = t - uG;
+
+        // out of the galaxy (or their name) into my letters, each on a
+        // curve through depth
         float f0 = ${STREAM_MS.toFixed(1)} + u * 700.0 + aSeed.w * 420.0;
-        float f = ss(f0, f0 + 1200.0, t);
-        vec3 p = mix(disc, aName, f);
+        float f = ss(f0, f0 + 1200.0, tn);
+        vec3 p = mix(from, aName, f);
         float arc = sin(f * PI);
         p.z += arc * (0.16 + aSeed.z * 0.2);
         p.y += arc * (aSeed.x - 0.5) * 0.1;
+        float lit = max(f, fg);
 
         s = project(p, depth);
-        size = uSize * uDpr * (${DIST.toFixed(1)} / depth) * mix(0.8, 1.0, f);
+        size = uSize * uDpr * (${DIST.toFixed(1)} / depth) * mix(0.8, 1.0, lit);
 
         // the solid type takes over from the motes, from the left
         float rv = ${REVEAL_MS.toFixed(1)} + u * ${REVEAL_SPAN.toFixed(1)};
-        float held = 1.0 - ss(rv, rv + 400.0, t);
+        float held = 1.0 - ss(rv, rv + 400.0, tn);
 
         if (aKind > 0.5) {
           // at the landing, light peels off the name and spirals into the
           // star, faster as it nears
           float l0 = ${LAND_MS.toFixed(1)} + 60.0 + aSeed.x * 380.0 + u * 160.0;
-          float l = ss(l0, l0 + 1150.0, t);
+          float l = ss(l0, l0 + 1150.0, tn);
           vec2 d = s - uStar;
           float turn = l * l * 3.2 * (aSeed.z > 0.5 ? 1.0 : -1.0);
           float c = cos(turn), sn = sin(turn);
@@ -267,10 +299,12 @@ const VERT = /* glsl */ `
         // light: the galaxy's own colours, cooling to a clear white touched
         // with the site's colour in the name
         vec3 named = mix(vec3(1.0), uAccent, 0.15 + aSeed.z * 0.25);
-        col = mix(gcol, named, ss(0.0, 0.7, f));
-        a = born * held * mix(glit * uGal, 1.0, f) * (aKind < 0.5 ? 0.9 : 0.75) * (0.85 + 0.15 * sin(t * 0.004 + aSeed.w * 50.0));
+        col = mix(gcol, named, ss(0.0, 0.7, lit));
+        // the visitor's name a touch warmer than mine, so the two read apart
+        col = mix(col, vec3(1.0, 0.9, 0.72), fg * (1.0 - f) * 0.45);
+        a = born * held * mix(glit * uGal, 1.0, lit) * (aKind < 0.5 ? 0.9 : 0.75) * (0.85 + 0.15 * sin(t * 0.004 + aSeed.w * 50.0));
         // brighter in flight than at rest, so the streams read
-        a *= 1.0 + arc * 0.5;
+        a *= 1.0 + (arc + garc) * 0.5;
       }
     }
 
@@ -335,7 +369,7 @@ function sampleName(text: string, look: CSSStyleDeclaration | null, count: numbe
     v[i] = (inked[k * 2 + 1] + Math.random() * 2) / h;
   }
   // how much of the word's box is ink, for sizing the motes
-  return { u, v, aspect: h / w, ink: (n * 4) / (w * h) };
+  return { u, v, aspect: h / w, ink: (n * 4) / (w * h), width: w };
 }
 
 function compile(gl: WebGLRenderingContext, type: number, src: string) {
@@ -359,6 +393,8 @@ export function Preloader() {
   const flareRef = useRef<HTMLDivElement>(null);
   const flareAt = useRef<HTMLDivElement>(null);
   const roleRef = useRef<HTMLParagraphElement>(null);
+  const welcomeRef = useRef<HTMLParagraphElement>(null);
+  const [guest, setGuestName] = useState("");
   const nameRef = useRef<HTMLDivElement>(null);
   const nameInk = useRef<HTMLSpanElement>(null);
   const nameSheen = useRef<HTMLSpanElement>(null);
@@ -395,6 +431,9 @@ export function Preloader() {
      phase cannot be seeded from sessionStorage without a hydration mismatch. */
   /* eslint-disable react-hooks/set-state-in-effect -- explained above */
   useEffect(() => {
+    // a link made for someone (?for=Name) is read before anything else
+    takeGuestFromUrl();
+    setGuestName(getGuest());
     if (readStore("session", "booted") === "1") {
       setPhase("gone");
       window.dispatchEvent(new CustomEvent("boot-complete"));
@@ -495,6 +534,12 @@ export function Preloader() {
         finish.current();
         return;
       }
+      // the visitor's name, when there is one: drawn the same way, as wide
+      // as it is beside mine (a short name is not blown up to fill the frame)
+      const guestName = getGuest();
+      const guestSample = guestName ? sampleName(guestName, look, count) : null;
+      const G = guestSample ? GUEST_MS : 0;
+      const guestW = guestSample ? NAME_W * Math.min(1.05, Math.max(0.5, guestSample.width / (sample.width || 1))) : 0;
       // where the hero writes its name, and where its star is, as the page
       // will be laid out once the film lifts
       const land = target
@@ -524,6 +569,7 @@ export function Preloader() {
       const aLand = new Float32Array(total * 2);
       const aSeed = new Float32Array(total * 4);
       const aKind = new Float32Array(total);
+      const aGuest = new Float32Array(total * 3);
       for (let i = 0; i < total; i++) {
         for (let k = 0; k < 4; k++) aSeed[i * 4 + k] = Math.random();
         if (i >= count && i < lit) {
@@ -534,6 +580,12 @@ export function Preloader() {
           aName[i * 3] = (u - 0.5) * NAME_W;
           aName[i * 3 + 1] = (0.5 - v) * NAME_W * sample.aspect;
           aName[i * 3 + 2] = (Math.random() - 0.5) * 0.05;
+          if (guestSample) {
+            // a little above where mine will be, so the hand-over lifts
+            aGuest[i * 3] = (guestSample.u[i] - 0.5) * guestW;
+            aGuest[i * 3 + 1] = (0.5 - guestSample.v[i]) * guestW * guestSample.aspect + 0.04;
+            aGuest[i * 3 + 2] = (Math.random() - 0.5) * 0.05;
+          }
           // a third of the light goes to the star; with no hero name to land
           // on, all of it does
           aKind[i] = !land || Math.random() < 0.32 ? 1 : 0;
@@ -579,6 +631,7 @@ export function Preloader() {
       attr("aLand", aLand, 2);
       attr("aSeed", aSeed, 4);
       attr("aKind", aKind, 1);
+      attr("aGuest", aGuest, 3);
       const U = (name: string) => gl.getUniformLocation(prog, name);
       const uT = U("uT");
       const uYaw = U("uYaw");
@@ -587,6 +640,7 @@ export function Preloader() {
       const uGlow = U("uGlow");
       const uClear = U("uClear");
       gl.uniform2f(U("uView"), w, h);
+      gl.uniform1f(U("uG"), G);
       gl.uniform1f(U("uF"), focal);
       gl.uniform2f(U("uCenter"), center.x, center.y);
       gl.uniform2f(U("uStar"), star.x, star.y);
@@ -638,9 +692,15 @@ export function Preloader() {
       }
       let named = 0;
       let woke = false;
+      let pointGone = false;
 
       // the role sits under the name while it is whole
       if (roleRef.current) roleRef.current.style.top = `${center.y + nameH * 0.62}px`;
+      // the welcome sits under the visitor's name while it holds
+      if (welcomeRef.current && guestSample) {
+        const gh = (guestW / NAME_W) * nameW * guestSample.aspect;
+        welcomeRef.current.style.top = `${center.y - (0.04 / NAME_W) * nameW + gh * 0.62}px`;
+      }
       place(flareAt.current, star.x, star.y);
       const flareSize = star.r * 2;
 
@@ -649,17 +709,20 @@ export function Preloader() {
       if (process.env.NODE_ENV !== "production") (window as unknown as { __introT0: number }).__introT0 = t0;
       let cued = 0;
       // the end is on a timer too, so a throttled tab still gets there
-      timers.push(setTimeout(() => finish.current(), FILM_MS + 400));
+      timers.push(setTimeout(() => finish.current(), FILM_MS + G + 400));
 
       const draw = (now: number) => {
         if (cancelled) return;
-        const t = now - t0;
+        // T is the film's own clock; t runs G behind it, so everything from
+        // my name onwards keeps its timing when a visitor's name comes first
+        const T = now - t0;
+        const t = T - G;
         if (t < FILM_MS + FADE_MS) raf = requestAnimationFrame(draw);
         if (t >= FILM_MS) finish.current();
 
         // the camera: swung round and low at first, settling square-on to
         // the name as it pushes in; by the landing it no longer matters
-        const settle = easeOut(clamp01(t / (HOLD_MS + 200)));
+        const settle = easeOut(clamp01(T / (HOLD_MS + 200)));
         // the landing: the dark clears off the page, the page is told (its
         // planets launch into orbit, in view), and the hero's own name is
         // held back until the film's lands on it
@@ -679,7 +742,7 @@ export function Preloader() {
           woke = true;
           window.dispatchEvent(new CustomEvent("scene-wake"));
         }
-        gl.uniform1f(uT, t);
+        gl.uniform1f(uT, T);
         gl.uniform1f(uYaw, 0.62 * (1 - settle));
         gl.uniform1f(uPitch, 0.32 * (1 - settle));
         gl.uniform1f(uDist, DIST + 1.3 * (1 - settle));
@@ -735,11 +798,19 @@ export function Preloader() {
         }
 
         // the point, breathing, then giving way
-        if (pointRef.current) {
-          const pop = clamp01((t - BURST_MS + 80) / 220);
-          const k = t < BURST_MS ? (0.8 + Math.sin(t * 0.008) * 0.2) * (0.6 + clamp01(t / BURST_MS) * 0.6) : 1.2 + pop * 2.6;
+        // (left alone once it is gone: a slow frame must not leave it lit)
+        if (pointRef.current && !pointGone) {
+          if (T >= BURST_MS + 450) pointGone = true;
+          const pop = clamp01((T - BURST_MS + 80) / 220);
+          const k = T < BURST_MS ? (0.8 + Math.sin(T * 0.008) * 0.2) * (0.6 + clamp01(T / BURST_MS) * 0.6) : 1.2 + pop * 2.6;
           pointRef.current.style.scale = String(k);
-          pointRef.current.style.opacity = String(1 - smooth(clamp01((t - BURST_MS) / 420)));
+          pointRef.current.style.opacity = pointGone ? "0" : String(1 - smooth(clamp01((T - BURST_MS) / 420)));
+        }
+        // the welcome, while the visitor's name holds
+        if (welcomeRef.current && G) {
+          const r = clamp01((T - STREAM_MS - 1500) / 500) * (1 - clamp01((T - STREAM_MS - G + 250) / 350));
+          welcomeRef.current.style.opacity = String(r);
+          welcomeRef.current.style.letterSpacing = `${0.62 - r * 0.12}em`;
         }
         // the role, while the name is whole
         if (roleRef.current) {
@@ -758,7 +829,7 @@ export function Preloader() {
           flareRef.current.style.height = `${d}px`;
         }
         // sound, only if the visitor has turned it on
-        if (cued < 1 && t >= BURST_MS) {
+        if (cued < 1 && T >= BURST_MS) {
           cued = 1;
           sound.bang();
         }
@@ -851,6 +922,15 @@ export function Preloader() {
       >
         Full-stack developer
       </p>
+      {guest && (
+        <p
+          ref={welcomeRef}
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-[62%] text-center font-sans text-label uppercase tracking-[0.5em] text-amber-100/80 opacity-0"
+        >
+          This sky was waiting for you
+        </p>
+      )}
 
       {/* sound: off until asked for */}
       {phase === "film" && (

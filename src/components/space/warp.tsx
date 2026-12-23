@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { flight } from "@/lib/flight";
+import { cruise } from "@/lib/cruise";
 import { mulberry32 } from "./solar-system";
 
 /* ── light speed ────────────────────────────────────────────────────────────
@@ -48,7 +49,8 @@ export function Warp() {
   useEffect(() => () => geometry.dispose(), [geometry]);
 
   useFrame(({ camera }, delta) => {
-    const w = flight.warp;
+    // the jumps between places, and the held flight (lib/cruise)
+    const w = Math.max(flight.warp, cruise.power * 0.75);
     const g = group.current;
     if (!g) return;
     g.visible = w > 0.01;

@@ -56,14 +56,16 @@ export function About() {
             </Tilt>
             <dl className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-line">
               {facts.map(({ label, icon: Icon, value }) => (
-                <div key={label} className="group/fact flex items-start gap-3 bg-bg/90 p-4 sm:p-5">
-                  <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-accent/20 bg-accent/[0.08] transition-colors group-hover/fact:border-accent/50">
-                    <Icon aria-hidden className="size-4 text-accent" />
-                  </span>
-                  <div className="min-w-0">
-                    <dt className="eyebrow text-muted">{label}</dt>
-                    <dd className="mt-1 text-body text-fg">{value}</dd>
-                  </div>
+                // the term and its value sit straight in the group (a list
+                // allows nothing between them), the icon placed beside both
+                <div key={label} className="group/fact relative min-w-0 bg-bg/90 p-4 pl-[3.75rem] sm:p-5 sm:pl-[4.25rem]">
+                  <dt className="eyebrow text-muted">
+                    <span className="absolute left-4 top-4 mt-0.5 flex size-8 items-center justify-center rounded-lg border border-accent/20 bg-accent/[0.08] transition-colors group-hover/fact:border-accent/50 sm:left-5 sm:top-5">
+                      <Icon aria-hidden className="size-4 text-accent" />
+                    </span>
+                    {label}
+                  </dt>
+                  <dd className="mt-1 text-body text-fg">{value}</dd>
                 </div>
               ))}
             </dl>

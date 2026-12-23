@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useTune } from "./tune-flight";
 import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowRight, ChevronDown, ChevronUp } from "lucide-react";
@@ -35,6 +36,7 @@ const ease = [0.2, 0.7, 0.2, 1] as const;
 export function Work() {
   const reduced = useReducedMotion();
   const [active, setActive] = useState(0);
+  const tune = useTune();
   /* The project being wiped over, held still underneath until the wipe ends.
      The wipe itself is CSS on transforms and opacity only (see .sw-wipe), so
      it runs on the compositor: animating clip-path and a blur filter across
@@ -207,9 +209,15 @@ export function Work() {
                 >
                   {all.map((q, i) => {
                     const on = i === active;
+                    // tuned to a role: the work that doesn't fit steps back
+                    const fit = tune ? (tune.fit[q.slug] ?? 0) : 1;
                     const c = TINT[q.slug] ?? "#22d3ee";
                     return (
-                      <li key={q.slug} className="shrink-0 snap-start lg:h-[calc(100%/9)] lg:py-[2px]">
+                      <li
+                        key={q.slug}
+                        className="shrink-0 snap-start transition-opacity duration-500 lg:h-[calc(100%/9)] lg:py-[2px]"
+                        style={tune && !on ? { opacity: 0.3 + 0.7 * fit } : undefined}
+                      >
                         <button
                           type="button"
                           onClick={() => select(i)}

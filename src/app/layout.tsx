@@ -15,7 +15,6 @@ import { ConsoleEgg } from "@/components/console-egg";
 import { SkyDimmer } from "@/components/sky-dimmer";
 import { Assistant } from "@/components/assistant/assistant";
 import { RouteVeil } from "@/components/route-veil";
-import { Cursor } from "@/components/cursor";
 import { MotionProvider } from "@/components/motion-provider";
 
 /* One face: Geist carries everything, headlines, labels and text alike, with
@@ -39,8 +38,8 @@ export const metadata: Metadata = {
      is what makes a shared link show a broken preview card. Set
      NEXT_PUBLIC_SITE_URL and the OG image, sitemap and robots all follow. */
   metadataBase: new URL(siteUrl),
-  /* One name on every tab, case studies included: a portfolio is one site,
-     and a tab reading a product name says nothing about whose it is. */
+  /* The site's own name; each case study sets "<project> — Asad Shah" and
+     its own canonical (see work/[slug]), so the name is on every tab. */
   title: "Asad Shah — Full Stack Developer",
   description: DESCRIPTION,
   alternates: { canonical: "/" },
@@ -126,7 +125,6 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <SkyDimmer />
           <Assistant />
           <Signals />
-          <Cursor />
         </MotionProvider>
       </body>
     </html>

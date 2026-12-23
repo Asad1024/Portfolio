@@ -81,17 +81,18 @@ export async function GithubGraph() {
             <span className="text-accent">contributions</span>
           </p>
         </div>
-        <dl className="flex flex-wrap gap-x-10 gap-y-3">
+        <div className="flex flex-wrap gap-x-10 gap-y-3">
+          <dl className="contents">
           {[
             [`${streak} days`, "longest streak"],
             [`${best.count}`, "busiest day"],
           ].map(([v, k]) => (
-            <div key={k}>
-              <dt className="sr-only">{k}</dt>
+            <div key={k} className="flex flex-col-reverse">
+              <dt className="font-sans text-label text-muted">{k}</dt>
               <dd className="text-xl font-semibold tracking-tight text-fg">{v}</dd>
-              <dd className="font-sans text-label text-muted">{k}</dd>
             </div>
           ))}
+          </dl>
           <a
             href={contact.github}
             target="_blank"
@@ -100,7 +101,7 @@ export async function GithubGraph() {
           >
             @{login} <ArrowUpRight aria-hidden className="size-3.5" />
           </a>
-        </dl>
+        </div>
       </div>
 
       {/* Columns share the width, so the year fills the card at any size; on

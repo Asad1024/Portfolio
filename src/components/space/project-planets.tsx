@@ -8,6 +8,8 @@ import { loadTexture } from "./texture-load";
 import { NOISE_3D } from "./glsl";
 import { getImageProps, type StaticImageData } from "next/image";
 import { flight, flightProjects, FIRST_PLANET, TINT } from "@/lib/flight";
+import { tuneLight } from "@/lib/tune";
+import { beat } from "@/lib/pulse";
 import { mulberry32, speckMaterial } from "./solar-system";
 
 /* ── the project planets ────────────────────────────────────────────────────
@@ -1177,6 +1179,7 @@ function World({ spot, index }: { spot: PlanetSpot; index: number }) {
   const root = useRef<THREE.Group>(null);
   const feature = useRef<THREE.Group>(null);
   const screen = useRef<THREE.Group>(null);
+  const lit = useRef(1);
 
   const uniforms = useMemo(() => {
     const look = LOOK[spot.slug] ?? DEFAULT_LOOK;
@@ -1257,10 +1260,16 @@ function World({ spot, index }: { spot: PlanetSpot; index: number }) {
     // camera dives past the sun
     const emerge = Math.min(1, Math.max(0, (flight.u - 0.35) / 0.65));
     if (root.current) root.current.visible = d > -1.2 && d < 3.2 && emerge > 0;
-    const dim = (d <= 0.5 ? 1 : Math.max(0.12, 1 - (d - 0.5) * 1.1)) * emerge;
+    // tuned to a role, a world that doesn't fit stays in the dark (eased, so
+    // re-tuning fades it rather than switching it)
+    lit.current += (tuneLight(spot.slug) - lit.current) * 0.08;
+    const dim = (d <= 0.5 ? 1 : Math.max(0.12, 1 - (d - 0.5) * 1.1)) * emerge * lit.current;
     if (mat) mat.uniforms.uDim.value = dim;
-    // the glow dims with the world (it holds its own copy of the uniforms)
-    if (atmos.current) atmos.current.uniforms.uDim.value = dim;
+    // the glow dims with the world (it holds its own copy of the uniforms),
+    // and beats, like a heart, while the product behind it is live (lib/pulse)
+    const live = beat(spot.slug);
+    const thump = live ? Math.pow(Math.max(0, Math.sin(t * 2.4)), 12) + 0.6 * Math.pow(Math.max(0, Math.sin(t * 2.4 - 0.5)), 12) : 0;
+    if (atmos.current) atmos.current.uniforms.uDim.value = dim * (1 + live * (0.25 + 0.9 * thump));
     if (feature.current) feature.current.visible = d < 0.9;
     if (screen.current) screen.current.visible = Math.abs(d) < 0.7 && !flight.dive;
   });
